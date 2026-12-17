@@ -1,0 +1,263 @@
+diff --git a/index.js b/index.js
+index a7d044d..48e3a20 100644
+--- a/index.js
++++ b/index.js
+@@ -1,17 +1,15 @@
+ const { spawnSync } = require('child_process');
+-const fs = require('fs');
++const runtime = require('./shared-runtime.cjs');
+ const path = require('path');
+ 
+-const pathFile = path.join(__dirname, 'path.txt');
+-
+ function downloadElectron() {
+-  console.log('Downloading Electron binary...');
++  console.error('Preparing Electron runtime...');
+   const result = spawnSync(process.execPath, [path.join(__dirname, 'install.js')], {
+-    stdio: 'inherit'
++    stdio: ['ignore', 2, 2]
+   });
+   if (result.status !== 0) {
+     throw new Error(
+-      'Electron failed to install correctly. Please delete `node_modules/electron` and run "npx install-electron --no" manually.'
++      'Electron failed to install correctly. Run "pnpm exec install-electron" to retry.'
+     );
+   }
+ }
+@@ -23,30 +21,11 @@ function downloadElectron() {
+  * @returns the path to the Electron executable to run
+  */
+ function getElectronPath() {
+-  let executablePath;
+-  if (fs.existsSync(pathFile)) {
+-    executablePath = fs.readFileSync(pathFile, 'utf-8');
+-  }
+   if (process.env.ELECTRON_OVERRIDE_DIST_PATH) {
+-    return path.join(process.env.ELECTRON_OVERRIDE_DIST_PATH, executablePath || 'electron');
+-  }
+-  if (executablePath) {
+-    const fullPath = path.join(__dirname, 'dist', executablePath);
+-    if (!fs.existsSync(fullPath)) {
+-      downloadElectron();
+-    }
+-    return fullPath;
+-  } else {
+-    try {
+-      downloadElectron();
+-    } catch {
+-      throw new Error(
+-        'Electron failed to install correctly. Please delete `node_modules/electron` and run "npx install-electron --no" manually.'
+-      );
+-    }
+-    executablePath = fs.readFileSync(pathFile, 'utf-8');
+-    return path.join(__dirname, 'dist', executablePath);
++    return path.join(process.env.ELECTRON_OVERRIDE_DIST_PATH, runtime.relative);
+   }
++  if (!runtime.ready()) downloadElectron();
++  return runtime.executable;
+ }
+ 
+ module.exports = getElectronPath();
+diff --git a/install.js b/install.js
+index 1d0f702..b52808e 100755
+--- a/install.js
++++ b/install.js
+@@ -2,42 +2,10 @@
+ 
+ const { downloadArtifact } = require('@electron/get');
+ 
+-const childProcess = require('child_process');
+-const fs = require('fs');
+-const os = require('os');
+-const path = require('path');
+-
+ const { version } = require('./package');
++const { platform, arch, install } = require('./shared-runtime.cjs');
+ 
+-const platformPath = getPlatformPath();
+-
+-if (isInstalled()) {
+-  process.exit(0);
+-}
+-
+-const platform = process.env.ELECTRON_INSTALL_PLATFORM || process.env.npm_config_platform || process.platform;
+-let arch = process.env.ELECTRON_INSTALL_ARCH || process.env.npm_config_arch || process.arch;
+-
+-if (
+-  platform === 'darwin' &&
+-  process.platform === 'darwin' &&
+-  arch === 'x64' &&
+-  process.env.npm_config_arch === undefined
+-) {
+-  // When downloading for macOS ON macOS and we think we need x64 we should
+-  // check if we're running under rosetta and download the arm64 version if appropriate
+-  try {
+-    const output = childProcess.execSync('sysctl -in sysctl.proc_translated');
+-    if (output.toString().trim() === '1') {
+-      arch = 'arm64';
+-    }
+-  } catch {
+-    // Ignore failure
+-  }
+-}
+-
+-// downloads if not cached
+-downloadArtifact({
++install(() => downloadArtifact({
+   version,
+   artifactName: 'electron',
+   force: process.env.force_no_cache === 'true',
+@@ -48,71 +16,8 @@ downloadArtifact({
+       : require('./checksums.json'),
+   platform,
+   arch
+-})
+-  .then(extractFile)
++}))
+   .catch((err) => {
+     console.error(err.stack);
+     process.exit(1);
+   });
+-
+-function isInstalled() {
+-  try {
+-    if (fs.readFileSync(path.join(__dirname, 'dist', 'version'), 'utf-8').replace(/^v/, '') !== version) {
+-      return false;
+-    }
+-
+-    if (fs.readFileSync(path.join(__dirname, 'path.txt'), 'utf-8') !== platformPath) {
+-      return false;
+-    }
+-  } catch {
+-    return false;
+-  }
+-
+-  const electronPath = process.env.ELECTRON_OVERRIDE_DIST_PATH || path.join(__dirname, 'dist', platformPath);
+-
+-  return fs.existsSync(electronPath);
+-}
+-
+-// unzips and makes path.txt point at the correct executable
+-function extractFile(zipPath) {
+-  // Loaded here, not at the top of the file: the extractor has a native
+-  // binding, and an OS policy can block its load (see electron/electron#52481).
+-  // A lazy require keeps `isInstalled()` working in that case, so an
+-  // already-installed dist does not need the extractor at all.
+-  const { extract } = require('@electron-internal/extract-zip');
+-
+-  const distPath = process.env.ELECTRON_OVERRIDE_DIST_PATH || path.join(__dirname, 'dist');
+-
+-  return extract(zipPath, { dir: path.join(__dirname, 'dist') }).then(() => {
+-    // If the zip contains an "electron.d.ts" file,
+-    // move that up
+-    const srcTypeDefPath = path.join(distPath, 'electron.d.ts');
+-    const targetTypeDefPath = path.join(__dirname, 'electron.d.ts');
+-    const hasTypeDefinitions = fs.existsSync(srcTypeDefPath);
+-
+-    if (hasTypeDefinitions) {
+-      fs.renameSync(srcTypeDefPath, targetTypeDefPath);
+-    }
+-
+-    // Write a "path.txt" file.
+-    return fs.promises.writeFile(path.join(__dirname, 'path.txt'), platformPath);
+-  });
+-}
+-
+-function getPlatformPath() {
+-  const platform = process.env.ELECTRON_INSTALL_PLATFORM || process.env.npm_config_platform || os.platform();
+-
+-  switch (platform) {
+-    case 'mas':
+-    case 'darwin':
+-      return 'Electron.app/Contents/MacOS/Electron';
+-    case 'freebsd':
+-    case 'openbsd':
+-    case 'linux':
+-      return 'electron';
+-    case 'win32':
+-      return 'electron.exe';
+-    default:
+-      throw new Error('Electron builds are not available on platform: ' + platform);
+-  }
+-}
+diff --git a/shared-runtime.cjs b/shared-runtime.cjs
+new file mode 100644
+index 0000000..74b58ff
+--- /dev/null
++++ b/shared-runtime.cjs
+@@ -0,0 +1,75 @@
++// Resolve from the installed module, never the caller's working directory.
++// BehaviorTrees installs Electron in its desktop workspace under the root lockfile.
++const fs = require('node:fs');
++const path = require('node:path');
++const { version } = require('./package.json');
++const modules = module.paths.find(dir => fs.existsSync(path.join(dir, '..', 'pnpm-lock.yaml')));
++if (!modules) throw new Error('Cannot locate the Electron project. Run pnpm install --frozen-lockfile.');
++const project = path.dirname(modules);
++const parent = path.dirname(project);
++const root = fs.existsSync(path.join(parent, '.shared-electron')) ? parent : project;
++const platform = process.platform;
++const arch = process.arch;
++const relative = platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron'
++  : platform === 'win32' ? 'electron.exe' : 'electron';
++const dist = path.join(root, '.electron', version, platform + '-' + arch);
++const executable = path.join(dist, relative);
++
++function ready(dir = dist) {
++  try {
++    const binary = path.join(dir, relative);
++    fs.accessSync(binary, fs.constants.X_OK);
++    const resources = platform === 'darwin' ? 'Electron.app/Contents/Resources' : 'resources';
++    return fs.statSync(binary).size > 0 && fs.existsSync(path.join(dir, resources, 'default_app.asar')) &&
++      fs.readFileSync(path.join(dir, 'version'), 'utf8').trim().replace(/^v/, '') === version;
++  } catch {
++    return false;
++  }
++}
++
++// Publish only a complete extraction. Contending clients wait for the first
++// installer; a dead owner's lock can be reclaimed on the next launch.
++async function install(download) {
++  fs.mkdirSync(path.dirname(dist), { recursive: true });
++  const lock = dist + '.lock';
++  const until = Date.now() + 300000;
++  for (;;) {
++    if (ready()) return;
++    try {
++      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
++      break;
++    } catch (error) {
++      if (error.code !== 'EEXIST') throw error;
++      try {
++        const pid = Number(fs.readFileSync(lock, 'utf8'));
++        if (pid > 0) process.kill(pid, 0);
++        else if (Date.now() - fs.statSync(lock).mtimeMs > 30000) fs.rmSync(lock, { force: true });
++      } catch (err) {
++        if (err.code === 'ESRCH') fs.rmSync(lock, { force: true });
++        else if (!['EPERM', 'ENOENT'].includes(err.code)) throw err;
++      }
++      if (Date.now() >= until) throw new Error('Timed out waiting for ' + lock);
++      await new Promise(resolve => setTimeout(resolve, 200));
++    }
++  }
++  let temp;
++  try {
++    if (ready()) return;
++    const zip = await download();
++    const { extract } = require('@electron-internal/extract-zip');
++    temp = fs.mkdtempSync(dist + '.tmp-');
++    await extract(zip, { dir: temp });
++    if (!ready(temp)) throw new Error('Invalid Electron runtime in ' + temp);
++    fs.rmSync(path.join(temp, 'electron.d.ts'), { force: true });
++    if (!ready()) {
++      // Quarantine a broken installation without deleting user files.
++      if (fs.existsSync(dist)) fs.renameSync(dist, temp + '.invalid');
++      fs.renameSync(temp, dist);
++    }
++  } finally {
++    if (fs.readFileSync(lock, 'utf8') === String(process.pid)) fs.rmSync(lock, { force: true });
++    if (temp) fs.rmSync(temp, { recursive: true, force: true });
++  }
++}
++
++module.exports = { platform, arch, relative, executable, ready, install };

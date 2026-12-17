@@ -17,6 +17,8 @@ cd DualGridTiles
 
 ## 桌面客户端
 
+独立克隆时，首次启动会把 Electron 安装到仓库的 `.electron/<版本>/<平台>-<架构>/`。作为 SakuraGame 子模块时，六个工具共用 `ThirdParty/.electron/`。更新后请运行 `pnpm install --frozen-lockfile`，以应用锁文件指定的 Electron 补丁。
+
 桌面端和 MCP 需要 Node.js 24 或更高版本及 pnpm 10.30.1。以下命令在项目根目录运行。浏览器版仍可直接打开 `index.html`。
 
 | 平台 | 启动方式 |

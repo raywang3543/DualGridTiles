@@ -9,7 +9,7 @@ if ! command -v pnpm >/dev/null || ! node -e 'process.exit(Number(process.versio
   echo 'DualGridTiles 需要 Node.js 24 或更高版本及 pnpm。' >&2
   exit 1
 fi
-if [[ ! -f node_modules/.modules.yaml || ! -x node_modules/.bin/electron ]]; then
+if [[ ! -f node_modules/electron/shared-runtime.cjs || ! -x node_modules/.bin/electron ]]; then
   pnpm install --frozen-lockfile --prod=false
 fi
 exec ./node_modules/.bin/electron . "$@"
