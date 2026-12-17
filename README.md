@@ -105,7 +105,7 @@ cd DualGridTiles
 | 操作 | 文件内容 |
 | --- | --- |
 | 保存工程 JSON | v2 完整工程，包括所有地形笔刷、数据网格、素材、笔刷参数、图层和对象 |
-| 游戏资源包 ZIP | 供 engine2d 直接加载，内含地图清单和独立 PNG，保留隐藏层和所有素材 |
+| 游戏资源包 ZIP | 内含地图清单和独立 PNG，保留隐藏层和所有素材 |
 | 地图 PNG | 合成可见地形与装饰，排除网格、选框和缩放 |
 | 装饰数据 JSON | `DualGridDecorations` v1，包含全部装饰层、对象变换和嵌入的素材 PNG，供游戏读取 |
 | 当前图集 PNG | 当前地形笔刷的 4 × 4 图集，保留透明通道 |
@@ -117,16 +117,6 @@ cd DualGridTiles
 装饰导出与工程使用相同的 `assets`、`layers` 和总开关 `decor`。每层的 `items` 按绘制顺序排列。用 `assetId` 对应 `assets[].id` 并解码 `png`。从地图左上角起，`x`、`y` 以原始地图像素表示图片中心，向右和向下为正。`scale` 是相对原图的倍数，`flip` 表示水平翻转。导出会保留隐藏层，渲染时检查 `decor` 和层的 `visible`。单独导出的装饰 JSON 不包含地形，继续编辑请打开完整工程。
 
 可以读取 v1 工程。旧图集转成第一支地形笔刷。旧版只保存了自动装饰开关，开启时会根据地形生成可编辑对象，细节可能与旧画面不同。再次保存会生成 v2，旧版编辑器无法读取 v2。
-
-## 导出到 engine2d
-
-1. 打开 [赤砂峡谷](examples/desert.json) 或 [松风群岛](examples/islands.json)，编辑后选择「导出 → 游戏资源包 ZIP」。也可以直接使用示例 [desert.zip](examples/desert.zip) 或 [islands.zip](examples/islands.zip)。
-2. 把 ZIP 复制到 Flutter 应用的 `assets/maps/`，在应用的 `pubspec.yaml` 中将该文件加入 `flutter.assets`。无需解压。
-3. 导入 `package:kinetic_engine_2d/dual_grid.dart`，用 `DualGridAsset.load('assets/maps/desert.zip')` 加载，再将 `DualGridComponent(asset: asset)` 添加到世界。完整示例见 [engine2d 接入说明](https://github.com/raywang3543/SakuraGame/blob/main/Books/packages/engine2d.md#dualgrid-双网格地图)。
-
-ZIP 根目录的 `map.json` 使用 `DualGridMap` v1。每支地形笔刷的 `atlas` 指向 `tilesets/001.png` 等文件，每种装饰的 `png` 指向 `decorations/001.png` 等文件。编号按各自的导出顺序生成，素材身份以 `id` 为准。无装饰素材时省略该目录。可以解压后替换同尺寸 PNG，保留清单中的相对路径。
-
-资源包省略笔刷参数和编辑锁。导出不会标记工程已保存，继续编辑请点「保存」保留工程 JSON。
 
 ## 双网格规则
 
