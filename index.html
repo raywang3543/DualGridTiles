@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1c1d21" />
+    <link rel="icon" href="data:," />
+    <title>DualGridTiles · 双网格瓦片编辑器</title>
+    <link rel="stylesheet" href="src/style.css" />
+  </head>
+  <body class="empty">
+    <header>
+      <div class="identity">
+        <svg class="logo" viewBox="0 0 34 36" fill="currentColor" aria-hidden="true">
+          <path d="m17 1 7 4-7 4-7-4ZM8 6l7 4-7 4-7-4Zm18 0 7 4-7 4-7-4Zm-9 5 7 4-7 4-7-4Z" />
+          <path d="M1 14.5 17 24l16-9.5v5L17 29 1 19.5Z" opacity=".85" />
+          <path d="M1 22.5 17 32l16-9.5V26l-16 9-16-9Z" opacity=".55" />
+        </svg>
+        <b>DualGridTiles</b>
+        <button id="rename" title="重命名工程"><span id="name"></span><i data-icon="pen"></i></button>
+      </div>
+      <nav>
+        <button data-mode="map"><i data-icon="map"></i>地图编辑</button>
+        <button data-mode="decor"><i data-icon="tree"></i>场景装饰</button>
+        <button data-mode="tile"><i data-icon="grid"></i>瓦片绘制</button>
+      </nav>
+      <div class="files">
+        <button id="create" title="新建地图"><i data-icon="new"></i><span>新建</span></button>
+        <button id="open" title="打开工程 JSON"><i data-icon="folder"></i><span>打开</span></button>
+        <button id="save" title="保存工程 JSON (Ctrl / ⌘ S)">
+          <i data-icon="save"></i><span>保存</span>
+        </button>
+        <button id="export" class="primary" aria-expanded="false">
+          <i data-icon="download"></i>导出<i data-icon="down"></i>
+        </button>
+        <div id="downloads" hidden>
+          <button data-output="package"><i data-icon="package"></i>游戏资源包 ZIP<small></small></button>
+          <button data-output="map"><i data-icon="image"></i>地图 PNG<small></small></button>
+          <button data-output="objects"><i data-icon="tree"></i>装饰数据 JSON<small></small></button>
+          <button data-output="atlas"><i data-icon="grid"></i>当前图集 PNG<small></small></button>
+          <button data-output="csv"><i data-icon="table"></i>当前瓦片编号 CSV<small></small></button>
+          <button data-output="data"><i data-icon="nodes"></i>当前数据网格 CSV<small></small></button>
+        </div>
+      </div>
+      <input type="file" id="jsonFile" accept=".json,application/json" hidden />
+      <input type="file" id="atlasFile" accept=".png,image/png" hidden />
+      <input type="file" id="spriteFile" accept=".png,image/png" multiple hidden />
+      <input type="file" id="pngFile" accept=".png,image/png" hidden />
+    </header>
+    <main>
+      <div class="rail">
+        <button data-tool="select" class="decorOnly" title="选择 / 移动 (V)">
+          <i data-icon="pointer"></i>
+        </button>
+        <button data-tool="stamp" class="decorOnly" title="单个放置 (B)"><i data-icon="tree"></i></button>
+        <button data-tool="spray" class="decorOnly" title="随机散布 (S)"><i data-icon="spray"></i></button>
+        <button data-tool="brush" title="画笔 (B)"><i data-icon="pen"></i></button>
+        <button data-tool="erase" title="橡皮擦 (E)"><i data-icon="erase"></i></button>
+        <button data-tool="fill" title="油漆桶 (F)"><i data-icon="fill"></i></button>
+        <button data-tool="rect" title="填充矩形 (R)"><i data-icon="rect"></i></button>
+        <button data-tool="pick" title="吸管 (P)"><i data-icon="pick"></i></button>
+        <div class="divide"></div>
+        <button data-tool="inspect" title="观察瓦片 (I)" class="mapOnly"><i data-icon="scan"></i></button>
+        <button data-tool="pan" title="平移 (H)"><i data-icon="hand"></i></button>
+        <div class="divide"></div>
+        <button id="undo" title="撤销 (Ctrl / ⌘ Z)"><i data-icon="undo"></i></button>
+        <button id="redo" title="重做 (Ctrl / ⌘ Shift Z)"><i data-icon="redo"></i></button>
+        <button id="help" title="操作指南 (?)"><i data-icon="help"></i></button>
+      </div>
+      <div class="workspace">
+        <div class="options">
+          <strong id="currentTool">画笔</strong>
+          <div id="brushSizes">
+            <button data-radius="0">1 × 1</button>
+            <button data-radius="1">3 × 3</button>
+            <button data-radius="2">5 × 5</button>
+            <label title="自定义笔刷边长，1–31"
+              ><input id="diameter" aria-label="自定义笔刷尺寸" type="number" min="1" max="31" value="1"
+            /></label>
+          </div>
+          <div class="decorOnly quickTools">
+            <button data-quick="select">选择</button>
+            <button data-quick="stamp">放置</button>
+            <button data-quick="spray">散布</button>
+          </div>
+          <span id="tileLabel" class="tileOnly"></span>
+          <div class="zoom">
+            <button id="minus" title="缩小 (-)"><i data-icon="minus"></i></button>
+            <button id="zoom" title="原始尺寸"></button>
+            <button id="plus" title="放大 (+)"><i data-icon="plus"></i></button>
+            <button id="fit" title="适应窗口 (0)"><i data-icon="fit"></i></button>
+          </div>
+        </div>
+        <div id="viewport">
+          <div id="start">
+            <div class="dropArea">
+              <i data-icon="grid"></i>
+              <h1>导入瓦片图集</h1>
+              <p>将 PNG 图集拖到这里，或从本机选择文件。</p>
+              <button id="firstImport" class="primary"><i data-icon="upload"></i>选择 PNG 图集</button>
+              <small>4 × 4 排列 · 每块 8–128 px · 无间距</small>
+            </div>
+            <button id="recover" hidden><i data-icon="undo"></i>撤销删除笔刷</button>
+            <button id="startOpen"><i data-icon="folder"></i>打开已有工程 JSON</button>
+          </div>
+          <canvas id="view" tabindex="0" aria-label="编辑画布"></canvas>
+          <div id="toast" role="status"></div>
+        </div>
+        <div class="layers">
+          <label class="mapOnly"><input id="dataGrid" type="checkbox" />数据网格</label>
+          <label class="mapOnly"><input id="tileGrid" type="checkbox" />渲染网格</label>
+          <label class="notTile"><input id="decor" type="checkbox" />显示装饰</label>
+          <button class="decorOnly" id="populate" title="依据当前地形生成新的装饰图层">
+            <i data-icon="tree"></i>自动铺设
+          </button>
+          <label class="tileOnly"><input id="pixels" type="checkbox" checked />像素网格</label>
+          <div class="tileOnly tileActions">
+            <button id="copyTile" title="复制瓦片 (Ctrl / ⌘ C)"><i data-icon="copy"></i></button>
+            <button id="pasteTile" title="粘贴瓦片 (Ctrl / ⌘ V)" disabled><i data-icon="paste"></i></button>
+            <button id="rotate" title="顺时针旋转 90°"><i data-icon="rotate"></i></button>
+            <button id="flip" title="水平翻转"><i data-icon="flip"></i></button>
+          </div>
+          <button id="clear"><i data-icon="trash"></i><span>清空地图</span></button>
+        </div>
+      </div>
+      <aside>
+        <section class="notDecor manager">
+          <h2>
+            <i data-icon="layers"></i>地形笔刷<button id="newBrush" title="新增地形笔刷，导入 PNG 图集">
+              <i data-icon="plus"></i>新增
+            </button>
+          </h2>
+          <div id="brushList" class="stackList"></div>
+          <div class="mapOnly">
+            <div id="terrain">
+              <button data-value="1">
+                <canvas width="20" height="20"></canvas><span>绘制</span><kbd>G</kbd>
+              </button>
+              <button data-value="0">
+                <canvas width="20" height="20"></canvas><span>擦除</span><kbd>W</kbd>
+              </button>
+            </div>
+          </div>
+        </section>
+        <section class="tileOnly">
+          <h2>
+            <i data-icon="pick"></i>画笔颜色<input type="color" id="color" value="#ff893d" /><code
+              id="hex"
+            ></code>
+          </h2>
+          <div id="palette"></div>
+        </section>
+        <section class="mapOnly">
+          <h2><i data-icon="scan"></i>瓦片观察器<code id="coords"></code></h2>
+          <div class="matrix">
+            <div id="corners"></div>
+            <i data-icon="arrow"></i>
+            <canvas id="result"></canvas>
+            <small>四角数据</small><small>渲染结果</small>
+          </div>
+          <div id="formula" title="左上 + 右上 × 2 + 左下 × 4 + 右下 × 8"></div>
+        </section>
+        <section class="tileOnly">
+          <h2><i data-icon="map"></i>地图预览</h2>
+          <canvas id="preview"></canvas>
+        </section>
+        <section class="notDecor">
+          <h2>
+            <i data-icon="grid"></i>瓦片图集
+            <button id="import" title="替换当前笔刷的图集"><i data-icon="upload"></i>替换</button>
+          </h2>
+          <div id="tiles"></div>
+          <p id="hint"></p>
+        </section>
+        <section class="decorOnly manager">
+          <h2>
+            <i data-icon="tree"></i>装饰笔刷<button id="addAsset"><i data-icon="upload"></i>导入 PNG</button>
+          </h2>
+          <div id="assets"></div>
+          <div class="assetBar">
+            <span id="assetName"></span>
+            <button id="assetUp" title="素材前移"><i data-icon="left"></i></button>
+            <button id="assetDown" title="素材后移"><i data-icon="right"></i></button>
+            <button id="assetRename" title="重命名装饰笔刷"><i data-icon="pen"></i></button>
+            <button id="assetDelete" title="删除装饰笔刷"><i data-icon="trash"></i></button>
+          </div>
+          <button id="restoreAssets">补全内置素材</button>
+        </section>
+        <section class="decorOnly properties">
+          <h2>
+            <i data-icon="scan"></i><span id="objectTitle">放置设置</span><code id="objectCount"></code>
+          </h2>
+          <div id="coordsEdit">
+            <label>X<input type="number" id="objectX" min="0" step="1" /></label>
+            <label>Y<input type="number" id="objectY" min="0" step="1" /></label>
+          </div>
+          <label
+            >缩放<input id="objectScale" type="range" min="5" max="1600" step="5" /><output
+              id="scaleText"
+            ></output
+          ></label>
+          <div id="sprayOptions">
+            <label
+              >半径<input id="spraySize" type="range" min="5" max="250" value="35" /><output
+                id="sprayText"
+              ></output
+            ></label>
+            <label
+              >密度<input id="density" type="range" min="1" max="12" value="3" /><output
+                id="densityText"
+              ></output
+            ></label>
+            <label><input type="checkbox" id="vary" checked />随机缩放与翻转</label>
+          </div>
+          <div class="assetBar">
+            <button id="objectFlip" title="水平翻转装饰"><i data-icon="flip"></i>翻转</button>
+            <button id="objectFront" title="置于本层最前"><i data-icon="up"></i></button>
+            <button id="objectBack" title="置于本层最后"><i data-icon="down"></i></button>
+            <button id="objectCopy" title="复制装饰"><i data-icon="copy"></i></button>
+            <button id="objectDelete" title="删除所选装饰"><i data-icon="trash"></i></button>
+          </div>
+          <p id="objectHint"></p>
+        </section>
+        <section class="decorOnly manager">
+          <h2>
+            <i data-icon="layers"></i>装饰图层<button id="newLayer"><i data-icon="plus"></i>新增</button>
+          </h2>
+          <div id="layerList" class="stackList"></div>
+        </section>
+      </aside>
+    </main>
+    <footer>
+      <span id="position"></span><span id="dimensions"></span><span id="resolution"></span>
+      <span id="tip"></span>
+    </footer>
+
+    <dialog id="dialog">
+      <form id="form">
+        <h2>
+          <span id="heading"></span
+          ><button id="close" type="button" title="关闭"><i data-icon="x"></i></button>
+        </h2>
+        <div id="fields">
+          <label
+            ><span id="fieldLabel">工程名称</span><input id="projectName" maxlength="60" required
+          /></label>
+          <div id="settings">
+            <div class="pair">
+              <label>宽度（瓦片）<input id="width" type="number" min="1" max="128" required /></label>
+              <label>高度（瓦片）<input id="height" type="number" min="1" max="128" required /></label>
+            </div>
+            <p>新工程不带图集。创建后导入 PNG，瓦片边长将根据图片尺寸自动确定。</p>
+          </div>
+        </div>
+        <div id="guide">
+          <p>
+            新增地形笔刷会在上方添加一层。最下方可见层铺底，上层的 0 号瓦片留空。每层有自己的图集和数据网格。
+          </p>
+          <p>
+            场景装饰中，点选素材后单击放置，或用 S 批量散布。按 V 选取和拖动对象，方向键微调，Delete
+            删除。自动铺设将按当前地形新建可编辑图层。
+          </p>
+          <p>
+            地图由两张错开半格的网格组成。用画笔修改数据点，相邻的渲染瓦片会一起更新。打开底部两张网格可查看它们的位置。
+          </p>
+          <p>
+            按 I 选取瓦片，点观察器中的数字切换四角。两种地形分别为 1 和 0。左上、右上、左下、右下的权重分别为
+            1、2、4、8。
+          </p>
+          <p>
+            切到「瓦片绘制」修改同编号的所有瓦片。导入 PNG 时，按编号 0–15 逐行排成 4 × 4，每格为 8–128
+            像素的正方形，无间距。
+          </p>
+          <p>
+            「导出 → 游戏资源包 ZIP」包含 map.json 和独立 PNG，可直接交给 engine2d 加载。继续编辑请另存工程
+            JSON。
+          </p>
+          <dl>
+            <dt>B / E / F / R</dt>
+            <dd>画笔、橡皮擦、油漆桶、矩形</dd>
+            <dt>G / W / P</dt>
+            <dd>地形 1、地形 0、吸管</dd>
+            <dt>右键</dt>
+            <dd>反向地形或擦除像素</dd>
+            <dt>滚轮 / 中键拖动</dt>
+            <dd>缩放 / 平移（也可按住空格拖动）</dd>
+            <dt>0 / H</dt>
+            <dd>适应窗口 / 平移工具</dd>
+            <dt>Ctrl 或 ⌘ + Z</dt>
+            <dd>撤销，加 Shift 重做</dd>
+            <dt>Ctrl 或 ⌘ + S</dt>
+            <dd>保存工程 JSON，包含图集和地图</dd>
+          </dl>
+        </div>
+        <p id="notice"></p>
+        <div class="actions">
+          <button type="button" id="cancel">取消</button
+          ><button type="submit" class="primary" id="confirm"></button>
+        </div>
+      </form>
+    </dialog>
+    <script src="src/grid.js"></script>
+    <script src="src/art.js"></script>
+    <script src="src/world.js"></script>
+    <script src="src/game-package.js"></script>
+    <script src="src/icons.js"></script>
+    <script src="src/editor.js"></script>
+  </body>
+</html>

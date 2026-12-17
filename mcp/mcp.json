@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "dualgridtiles": {
+      "command": "node",
+      "args": ["/path/to/DualGridTiles/mcp/server.mjs"]
+    }
+  }
+}

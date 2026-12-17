@@ -1,0 +1,26 @@
+{
+  "name": "dualgridtiles",
+  "productName": "DualGridTiles",
+  "version": "1.0.0",
+  "private": true,
+  "main": "electron/main.cjs",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node service.mjs",
+    "client": "electron .",
+    "client:test": "node --test electron/smoke.mjs",
+    "mcp": "node mcp/server.mjs",
+    "mcp:test": "node --test mcp/test.mjs",
+    "test": "node --test test/*.test.js mcp/test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.5.0",
+    "@napi-rs/canvas": "1.2.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
+    "electron": "45.6.1",
+    "playwright-core": "1.66.0"
+  }
+}
