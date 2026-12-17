@@ -11,25 +11,25 @@ git clone https://github.com/raywang3543/DualGridTiles.git
 cd DualGridTiles
 ```
 
-在项目根目录运行 `./start-service.sh`（macOS、Linux）、`start-service.bat`（Windows）或 `npm start`，打开 [http://127.0.0.1:7011/](http://127.0.0.1:7011/)。网页服务使用 Node.js 24 或更高版本的内置模块，无需安装依赖或构建。直接打开 `index.html` 仍可离线编辑。
+在项目根目录运行 `./start-service.sh`（macOS、Linux）、`start-service.bat`（Windows）或 `pnpm start`，打开 [http://127.0.0.1:7011/](http://127.0.0.1:7011/)。网页服务使用 Node.js 24 或更高版本的内置模块，无需安装依赖或构建。直接打开 `index.html` 仍可离线编辑。
 
 重复启动会显示已有服务地址，其他服务占用端口时会报错。可指定端口，例如 `./start-service.sh 17011` 或 `start-service.bat 17011`。按 Ctrl+C 停止。
 
 ## 桌面客户端
 
-桌面端和 MCP 需要 Node.js 24 或更高版本及 npm。以下命令在项目根目录运行。浏览器版仍可直接打开 `index.html`。
+桌面端和 MCP 需要 Node.js 24 或更高版本及 pnpm 10.30.1。以下命令在项目根目录运行。浏览器版仍可直接打开 `index.html`。
 
 | 平台 | 启动方式 |
 | --- | --- |
 | macOS、Linux | `./start-client.sh` |
 | Windows | 双击 `start-client.bat` |
-| 已安装依赖 | `npm run client` |
+| 已安装依赖 | `pnpm run client` |
 
-启动脚本首次运行会执行 `npm ci --include=dev` 安装依赖。Electron 直接从项目目录加载页面，无需构建或启动网页服务。桌面端点「保存」会打开系统对话框，取消时保留未保存标记。再次启动会激活已有窗口。
+启动脚本首次运行会执行 `pnpm install --frozen-lockfile --prod=false` 安装依赖。Electron 直接从项目目录加载页面，无需构建或启动网页服务。桌面端点「保存」会打开系统对话框，取消时保留未保存标记。再次启动会激活已有窗口。
 
 ## MCP 服务
 
-在本目录执行一次 `npm ci`，或使用已安装依赖的桌面客户端目录。只使用 MCP 时可执行 `npm ci --omit=dev`。将 [mcp/mcp.json](mcp/mcp.json) 的 `dualgridtiles` 条目加入客户端配置，把脚本路径改成本机绝对路径。如果客户端找不到 `node`，可将 `command` 换成 Node.js 的绝对路径。
+在本目录执行一次 `pnpm install --frozen-lockfile`，或使用已安装依赖的桌面客户端目录。只使用 MCP 时可执行 `pnpm install --frozen-lockfile --prod`。将 [mcp/mcp.json](mcp/mcp.json) 的 `dualgridtiles` 条目加入客户端配置，把脚本路径改成本机绝对路径。如果客户端找不到 `node`，可将 `command` 换成 Node.js 的绝对路径。
 
 ```json
 {
@@ -42,7 +42,7 @@ cd DualGridTiles
 }
 ```
 
-服务由 MCP 客户端通过 stdio 启动，无需预先打开编辑器。手动调试可用 `npm run --silent mcp`。每次调用独立，工程来源在 `example`、本地 JSON 文件 `path` 和 JSON 文本 `project` 中任选一项。调用结果不会自动同步到已打开的窗口。优先使用绝对路径。
+服务由 MCP 客户端通过 stdio 启动，无需预先打开编辑器。手动调试可用 `pnpm --silent run mcp`。每次调用独立，工程来源在 `example`、本地 JSON 文件 `path` 和 JSON 文本 `project` 中任选一项。调用结果不会自动同步到已打开的窗口。优先使用绝对路径。
 
 | 工具 | 用途 |
 | --- | --- |
@@ -145,6 +145,6 @@ ctx.drawImage(atlas, (id % 4) * S, Math.floor(id / 4) * S, S, S, x * S, y * S, S
 
 ## 开发检查
 
-安装开发依赖后运行 `npm test`，单独验证 MCP 可用 `npm run mcp:test`。在有图形界面的环境中运行 `npm run client:test` 检查桌面启动、地图链接、保存和 ZIP 导出。测试覆盖双网格编辑、工程校验、图层顺序、透明像素选取、散布和装饰数据导出。手动检查时可打开分层示例，修改两层地形、锁定一个装饰层、移动小屋，再对比保存前与重新打开后导出的地图 PNG。
+安装开发依赖后运行 `pnpm test`，单独验证 MCP 可用 `pnpm run mcp:test`。在有图形界面的环境中运行 `pnpm run client:test` 检查桌面启动、地图链接、保存和 ZIP 导出。测试覆盖双网格编辑、工程校验、图层顺序、透明像素选取、散布和装饰数据导出。手动检查时可打开分层示例，修改两层地形、锁定一个装饰层、移动小屋，再对比保存前与重新打开后导出的地图 PNG。
 
 双网格权重、地形距离场和部分像素图案沿用并改编自用户提供的 Pixel Lab 示例。

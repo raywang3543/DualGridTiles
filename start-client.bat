@@ -5,13 +5,15 @@ if /i "%~1"=="-h" goto usage
 pushd "%~dp0" || exit /b 1
 node -e "process.exit(Number(process.versions.node.split('.')[0]) < 24 ? 1 : 0)"
 if errorlevel 1 (
-    echo DualGridTiles requires Node.js 24 or later and npm. 1>&2
+    echo DualGridTiles requires Node.js 24 or later and pnpm. 1>&2
     goto failed
 )
-if not exist "node_modules\.bin\electron.cmd" (
-    call npm ci --include=dev
-    if errorlevel 1 goto failed
-)
+if not exist "node_modules\.modules.yaml" goto install
+if exist "node_modules\.bin\electron.cmd" goto launch
+:install
+call pnpm install --frozen-lockfile --prod=false
+if errorlevel 1 goto failed
+:launch
 node "node_modules\electron\cli.js" . %*
 set "rc=%errorlevel%"
 popd
