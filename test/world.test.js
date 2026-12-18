@@ -100,3 +100,25 @@ test('standalone decoration export preserves placement, settings, ordering and l
   assert.equal(exported.assets[0].settings.radius, 35);
   assert.equal(exported.brushes, undefined);
 });
+
+test('depth joins layers by foot, keeps ties stable, and ignores hidden layers', () => {
+  const images = new Map([['stone', { width: 10, height: 20 }]]);
+  const p = project();
+  p.elevation = [[-12, 16], [0, 0]];
+  p.layers = [
+    { ...World.layer('top', [item]), plane: 'foreground' },
+    { ...World.layer('a', [{ ...item, foot: .9, fade: .45, occlusion: [.2,0,.8,1] }]), plane: 'depth' },
+    World.layer('base', [item]),
+    { ...World.layer('b', [{ ...item, foot: .5 }, { ...item, foot: .9 }]), plane: 'depth' },
+    { ...World.layer('hidden', [item]), visible: false },
+  ];
+  World.validate(p);
+  assert.deepEqual(World.ordered(p.layers, images).map(e => e.l), [2,3,1,3,0]);
+  for (const bad of [{ foot: -1 }, { fade: 2 }, { occlusion: [.8,0,.2,1] }]) {
+    const copy = structuredClone(p);
+    Object.assign(copy.layers[1].items[0], bad);
+    assert.throws(() => World.validate(copy));
+  }
+  p.elevation[0].pop();
+  assert.throws(() => World.validate(p));
+});

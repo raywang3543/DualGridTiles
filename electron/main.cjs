@@ -2,13 +2,15 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, session } = require('electron');
 const { readFile, writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
+const writeFolder = require('../src/folder.cjs');
 
 app.setName('DualGridTiles');
 const scheme = 'dualgridtiles';
 const home = scheme + '://app/';
 const policy = [
   "default-src 'none'",
-  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "worker-src blob:",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' blob: data:",
   "base-uri 'none'",
@@ -160,6 +162,17 @@ else {
     .then(() => {
       protocol.handle(scheme, serve);
       ipcMain.handle('save-project', saveProject);
+      ipcMain.handle('save-folder', async (event, entries) => {
+        if (event.sender !== win?.webContents || event.senderFrame !== win.webContents.mainFrame)
+          throw Error('导出来源无效');
+        const result = await dialog.showOpenDialog(win, {
+          title: '选择或新建一个空的地图文件夹', buttonLabel: '导出到此文件夹',
+          properties: ['openDirectory', 'createDirectory'],
+        });
+        if (result.canceled || !result.filePaths.length) return false;
+        await writeFolder(result.filePaths[0], entries);
+        return true;
+      });
       session.defaultSession.setPermissionCheckHandler(() => false);
       session.defaultSession.setPermissionRequestHandler((_contents, _permission, done) => done(false));
       Menu.setApplicationMenu(menu());

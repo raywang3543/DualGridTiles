@@ -20,6 +20,7 @@
     pick: '吸管',
     pan: '平移',
     inspect: '观察',
+    elevation: '高度画笔',
   };
   const keys = { b: 'brush', e: 'erase', r: 'rect', f: 'fill', p: 'pick', h: 'pan', i: 'inspect' };
   const palette = [
@@ -63,6 +64,7 @@
     assetIndex = 0,
     selected = -1;
   const current = () => project.brushes?.[brushIndex] ?? project;
+  const tilePixels = () => current().tiles[0].width;
   const isDecor = () => mode === 'decor';
   const layer = () => project.layers?.[layerIndex];
   const asset = () => project.assets?.[assetIndex];
@@ -81,11 +83,11 @@
     lastScene = null,
     frame = 0;
   let timer;
-  function toast(text) {
+  function toast(text, persistent = false) {
     $('toast').textContent = text;
     $('toast').classList.add('show');
     clearTimeout(timer);
-    timer = setTimeout(() => $('toast').classList.remove('show'), 2500);
+    if (!persistent) timer = setTimeout(() => $('toast').classList.remove('show'), 2500);
   }
   function press(button, on) {
     button.setAttribute('aria-pressed', String(on));
@@ -126,7 +128,7 @@
     const oldSize = project.size;
     ({ project, sx, sy, tileId, brushIndex, layerIndex, assetIndex, selected } = from.pop());
     hover = null;
-    if (oldSize !== project.size) camera.fit = true;
+    if (isTile() || oldSize !== project.size) camera.fit = true;
     update();
   }
   $('undo').onclick = () => restore(undo, redo);
@@ -141,7 +143,7 @@
   function chooseTool(t) {
     tool = t;
     for (const b of all('[data-tool]')) press(b, b.dataset.tool === t);
-    $('brushSizes').hidden = isDecor() || !['brush', 'erase'].includes(t);
+    $('brushSizes').hidden = isDecor() || !['brush', 'erase', 'elevation'].includes(t);
     $('currentTool').textContent = labels[t];
     $('tip').textContent =
       {
@@ -154,6 +156,7 @@
         erase: isTile() ? '擦除为透明' : '擦除为地形 0',
         pick: '点击取样',
         inspect: '点击选取渲染瓦片',
+        elevation: '左键绘制高度　·　右键归零',
         pan: '按住拖动画布',
       }[t] + '　·　滚轮缩放　·　空格拖动平移';
     if (isDecor() && current().tiles) {
@@ -221,6 +224,7 @@
     update();
   }
   all('[data-mode]').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+  $('tileFilter').onchange = (e) => editBrush({ filter: e.target.value });
   $('decor').onchange = () => edit({ decor: $('decor').checked }, () => (selected = -1));
   for (const id of ['dataGrid', 'tileGrid', 'pixels']) $(id).onchange = paint;
   $('clear').onclick = () => {
@@ -230,7 +234,7 @@
       return;
     }
     if (mode === 'map' && !current().visible) return toast('请先显示当前地形层');
-    if (isTile()) replaceTile(buf(project.size));
+    if (isTile()) replaceTile(buf(tilePixels()));
     else editBrush({ data: Grid.matrix(width() + 1, height() + 1) });
     toast(isTile() ? '瓦片已清空，可撤销' : '地形层已清空，可撤销');
   };
@@ -248,10 +252,11 @@
     toast('已复制瓦片 #' + tileId);
   };
   function transformTile(src, rotation, flip) {
-    const s = project.size,
+    const s = tilePixels(),
       out = buf(s),
       c = ctx(out);
     c.translate(s / 2, s / 2);
+    c.imageSmoothingEnabled = current().filter === 'linear';
     c.rotate(rotation);
     if (flip) c.scale(-1, 1);
     c.drawImage(src, -s / 2, -s / 2, s, s);
@@ -332,6 +337,7 @@
     $('decor').checked = project.decor;
     $('dimensions').textContent = '地图  ' + width() + ' × ' + height();
     if (!current().tiles) {
+      $('importSize').disabled = !!project.brushes;
       $('resolution').textContent = '未导入图集';
       return;
     }
@@ -342,7 +348,10 @@
     $('diameter').value = diameter();
     all('[data-radius]').forEach((b) => press(b, 2 * Number(b.dataset.radius) + 1 === diameter()));
     refreshPanels();
-    $('resolution').textContent = '瓦片  ' + project.size + ' × ' + project.size + ' px';
+    $('tileFilter').value = current().filter ?? 'nearest';
+    updateLighting();
+    $('resolution').textContent = '逻辑格 ' + project.size + ' · 贴图 ' + tilePixels() + ' px · ' +
+      Number((tilePixels() / project.size).toFixed(3)) + '×';
     inspect();
     paint();
   }
@@ -378,14 +387,17 @@
           let dirty = full;
           for (let i = 0; i < stack.length; i++) {
             const m = Grid.mask(stack[i].data, x, y);
-            if (masks[i][k] !== m || lastStack[i]?.tiles[m] !== stack[i].tiles[m]) dirty = true;
+            if (masks[i][k] !== m || lastStack[i]?.tiles[m] !== stack[i].tiles[m] ||
+                lastStack[i]?.filter !== stack[i].filter) dirty = true;
             masks[i][k] = m;
           }
           if (!dirty) continue;
           bg.clearRect(x * size, y * size, size, size);
           for (let i = 0; i < stack.length; i++) {
             const id = masks[i][k];
-            if (i === 0 || id !== 0) bg.drawImage(stack[i].tiles[id], x * size, y * size);
+            if (i !== 0 && !id) continue;
+            bg.imageSmoothingEnabled = stack[i].filter === 'linear';
+            bg.drawImage(stack[i].tiles[id], x * size, y * size, size, size);
           }
         }
       lastStack = stack;
@@ -396,10 +408,7 @@
     fg.clearRect(0, 0, scene.width, scene.height);
     fg.drawImage(ground, 0, 0);
     if (decor)
-      for (const l of layers)
-        if (l.visible) {
-          for (const item of l.items) World.drawItem(fg, item, images.get(item.assetId));
-        }
+      for (const { item } of World.ordered(layers, images)) World.drawItem(fg, item, images.get(item.assetId));
     if (isTile()) preview();
   }
   function preview() {
@@ -465,6 +474,42 @@
       Math.round((h - source().height * camera.scale) / 2 + camera.y),
     ];
   }
+  // Draw from the original tiles above 1:1, without an atlas-sized map canvas.
+  // Snap shared edges once in device pixels to avoid seams at fractional zoom.
+  function drawDetail(scale, dpr, ox, oy, w, h) {
+    const step = project.size * scale;
+    const x0 = Math.max(0, Math.floor(-ox / step)), x1 = Math.min(width(), Math.ceil((w - ox) / step));
+    const y0 = Math.max(0, Math.floor(-oy / step)), y1 = Math.min(height(), Math.ceil((h - oy) / step));
+    const edge = (pos, i) => Math.round((pos + i * step) * dpr) / dpr - pos;
+    g.save();
+    g.beginPath();
+    g.rect(0, 0, width() * step, height() * step);
+    g.clip();
+    lastStack.forEach((b, i) => {
+      g.imageSmoothingEnabled = b.filter === 'linear';
+      for (let y = y0; y < y1; y++) {
+        const top = edge(oy, y), bottom = edge(oy, y + 1);
+        for (let x = x0; x < x1; x++) {
+          const id = masks[i][y * width() + x];
+          if (i !== 0 && !id) continue;
+          const left = edge(ox, x);
+          g.drawImage(b.tiles[id], left, top, edge(ox, x + 1) - left, bottom - top);
+        }
+      }
+    });
+    if (project.decor) {
+      g.scale(scale, scale);
+      g.imageSmoothingEnabled = false;
+      for (const { item } of World.ordered(project.layers, images)) {
+        const img = images.get(item.assetId), r = World.bounds(item, img);
+        if (r.x + r.w < -ox / scale || r.y + r.h < -oy / scale ||
+            r.x > (w - ox) / scale || r.y > (h - oy) / scale) continue;
+        World.drawItem(g, item, img);
+      }
+    }
+    g.restore();
+  }
+
   function draw() {
     frame = 0;
     if (!current().tiles) return;
@@ -497,7 +542,8 @@
     g.fillStyle = g.createPattern(check, 'repeat');
     g.fillRect(0, 0, W, H);
     g.shadowColor = 'transparent';
-    g.drawImage(source(), 0, 0, W, H);
+    if (!isTile() && scale * dpr > 1) drawDetail(scale, dpr, ox, oy, w, h);
+    else g.drawImage(source(), 0, 0, W, H);
     g.save();
     g.beginPath();
     g.rect(0, 0, W, H);
@@ -535,9 +581,24 @@
           );
       }
     }
+    if (tool === 'elevation' && project.elevation) {
+      g.save();
+      g.font = '11px monospace';
+      g.textAlign = 'center';
+      project.elevation.forEach((row, y) => row.forEach((z, x) => {
+        if (!z) return;
+        g.fillStyle = z > 0 ? '#dd5c25aa' : '#0074afaa';
+        g.fillRect((x - .5) * step, (y - .5) * step, step, step);
+        if (step > 26) {
+          g.fillStyle = 'white';
+          g.fillText(String(z), x * step, y * step + 4);
+        }
+      }));
+      g.restore();
+    }
     if (isDecor()) overlay(g, scale);
     else if (hover && !space && tool !== 'pan') {
-      const n = ['brush', 'erase'].includes(tool) ? diameter() : 1;
+      const n = ['brush', 'erase', 'elevation'].includes(tool) ? diameter() : 1;
       const r = Math.floor((n - 1) / 2);
       const offset = isTile() || tool === 'inspect' ? 0 : 0.5;
       const a = stroke?.tool === 'rect' ? stroke.start : hover;
@@ -646,7 +707,8 @@
       const tiles = current().tiles.slice();
       tiles[tileId] = raster(rows);
       project = { ...project, ...withBrush({ tiles }) };
-    } else project = { ...project, ...withBrush({ data: rows }) };
+    } else if (t === 'elevation') project = { ...project, elevation: rows };
+    else project = { ...project, ...withBrush({ data: rows }) };
     inspect();
     paint();
   }
@@ -678,7 +740,7 @@
     const start = point(e),
       pan = space || tool === 'pan' || e.button === 1;
     if (!pan && !start) return;
-    if (!pan && mode === 'map' && !current().visible && tool !== 'inspect')
+    if (!pan && mode === 'map' && !current().visible && !['inspect', 'elevation'].includes(tool))
       return toast('请先显示当前地形层');
     e.preventDefault();
     if (!pan && tool === 'pick') {
@@ -704,7 +766,11 @@
       startDecor(start, e.button);
       return;
     }
-    if (tool !== 'inspect') {
+    if (tool === 'elevation') {
+      stroke.original = project.elevation ?? Grid.matrix(width() + 1, height() + 1);
+      stroke.rows = stroke.original.map(row => row.slice());
+      stroke.ink = e.button === 2 ? 0 : clamp(Math.round(+$('elevation').value), -128, 128);
+    } else if (tool !== 'inspect') {
       const original = isTile() ? readPixels(source()) : current().data;
       stroke.original = original;
       stroke.rows = original.map((row) => row.slice());
@@ -764,7 +830,10 @@
       kind = terrain ? '地形笔刷' : '装饰图层';
     root.replaceChildren();
     function focus(i) {
-      if (terrain) brushIndex = i;
+      if (terrain) {
+        brushIndex = i;
+        if (isTile()) camera.fit = true;
+      }
       else {
         layerIndex = i;
         selected = -1;
@@ -960,8 +1029,8 @@
   }
   function modify(changes) {
     if (!object()) return;
-    const x = clamp(Math.round(changes.x ?? object().x), 0, width() * project.size - 1);
-    const y = clamp(Math.round(changes.y ?? object().y), 0, height() * project.size - 1);
+    const x = changes.x === undefined ? object().x : clamp(changes.x, 0, width() * project.size);
+    const y = changes.y === undefined ? object().y : clamp(changes.y, 0, height() * project.size);
     const item = { ...object(), ...changes, x, y };
     setItems(World.replace(layer().items, selected, item), selected);
   }
@@ -973,6 +1042,14 @@
       tool === 'erase' ? '擦除设置' : item ? '对象属性' : tool === 'spray' ? '散布设置' : '放置设置';
     $('objectCount').textContent = layer().items.length + ' 个';
     $('coordsEdit').hidden = !item;
+    $('plane').value = layer().plane ?? 'ground';
+    $('plane').disabled = layer().locked;
+    $('depthEdit').hidden = !item || $('plane').value === 'ground';
+    if (item) {
+      $('foot').value = Math.round((item.foot ?? 1) * 100);
+      $('fade').value = Math.round((item.fade ?? .45) * 100);
+      maskInputs.forEach((input, i) => input.value = Math.round((item.occlusion ?? [0,0,1,1])[i] * 100));
+    }
     if (item) {
       $('objectX').value = item.x;
       $('objectY').value = item.y;
@@ -1009,6 +1086,22 @@
                   ? '拖动移除圆圈内的装饰。'
                   : '点击画布放置，右键移除当前层的装饰。';
   }
+  const maskInputs = ['maskLeft', 'maskTop', 'maskRight', 'maskBottom'].map(id => $(id));
+  $('plane').onchange = () => {
+    if (!layer().locked) edit({ layers: World.replace(project.layers, layerIndex, { ...layer(), plane: $('plane').value }) });
+  };
+  for (const key of ['foot', 'fade']) $(key).onchange = () => {
+    if (!$(key).value || !$(key).checkValidity()) return properties();
+    modify({ [key]: +$(key).value / 100 });
+  };
+  for (const input of maskInputs) input.onchange = () => {
+    const rect = maskInputs.map(el => +el.value / 100);
+    if (maskInputs.some(el => !el.value || !el.checkValidity()) || rect[0] >= rect[2] || rect[1] >= rect[3]) {
+      toast('遮挡范围需从左上到右下');
+      return properties();
+    }
+    modify({ occlusion: rect });
+  };
   for (const axis of ['X', 'Y'])
     $('object' + axis).onchange = (e) => modify({ [axis.toLowerCase()]: +e.target.value });
   $('objectFlip').onclick = () => {
@@ -1100,13 +1193,10 @@
     if (button === 2) stroke.tool = tool === 'spray' || tool === 'erase' ? 'erase' : 'remove';
     if (stroke.tool === 'select') {
       selected = -1;
-      for (let i = project.layers.length - 1; i >= 0; i--) {
-        const l = project.layers[i];
-        if (!l.visible || l.locked) continue;
-        const n = World.hit(l.items, images, p);
-        if (n < 0) continue;
-        layerIndex = i;
-        selected = n;
+      for (const { l, i, item } of World.ordered(project.layers, images).reverse()) {
+        if (project.layers[l].locked || World.hit([item], images, p) < 0) continue;
+        layerIndex = l;
+        selected = i;
         assetIndex = project.assets.findIndex((a) => a.id === object().assetId);
         stroke.origin = object();
         break;
@@ -1121,7 +1211,8 @@
     }
     selected = -1;
     if (stroke.tool === 'remove') {
-      const index = World.hit(layer().items, images, p);
+      const index = World.ordered([layer()], images).reverse()
+        .find(({ item }) => World.hit([item], images, p) >= 0)?.i ?? -1;
       if (index >= 0) project = { ...project, ...layerChanges(layer().items.filter((_, i) => i !== index)) };
       stroke.tool = 'ignore';
       paint();
@@ -1207,6 +1298,17 @@
       g.lineWidth = 1.5;
       g.strokeStyle = '#ffaf72';
       g.strokeRect(box.x * scale, box.y * scale, box.w * scale, box.h * scale);
+      if (layer().plane && layer().plane !== 'ground') {
+        const item = object();
+        const [l, t, r, b] = item.occlusion ?? [0, 0, 1, 1];
+        const x = (box.x + box.w * (item.flip ? 1 - r : l)) * scale, y = (box.y + box.h * t) * scale;
+        g.fillStyle = '#55ccff38';
+        g.fillRect(x, y, (r-l)*box.w*scale, (b-t)*box.h*scale);
+        g.strokeStyle = '#52e1ff';
+        g.strokeRect(x, y, (r-l)*box.w*scale, (b-t)*box.h*scale);
+        g.fillStyle = '#ffdb69';
+        g.fillRect(box.x * scale, (box.y + (item.foot ?? 1) * box.h) * scale - 1, box.w * scale, 2);
+      }
     }
     if (!hover || space || !layer().visible || layer().locked) return;
     if (tool === 'stamp' && asset() && !stroke) {
@@ -1256,20 +1358,128 @@
     update();
     toast('已生成工程 JSON');
   };
+  const bakeInputs = {
+    aoPower: ['aoStrength', 100], shadowPower: ['shadowStrength', 100],
+    shadowAngle: ['angle', 1], shadowLength: ['length', 1],
+    bakeWidth: ['width', 1], bakeHeight: ['height', 1], bakeInset: ['inset', 1],
+  };
+  const bakeSource = () => ({
+    width: width(), height: height(), size: project.size, lighting: project.lighting,
+    elevation: project.elevation, decor: project.decor, layers: project.layers,
+  });
+  const lightSettings = () => LightingBake.settings(bakeSource());
+  function updateLighting() {
+    const settings = lightSettings();
+    for (const [id, [key, factor]] of Object.entries(bakeInputs))
+      $(id).value = Number((settings[key] * factor).toFixed(4));
+    $('lightMasks').hidden = true;
+  }
+  for (const [id, [key, factor]] of Object.entries(bakeInputs)) {
+    $(id).onchange = () => {
+      try {
+        const lighting = { ...project.lighting, [key]: $(id).valueAsNumber / factor };
+        LightingBake.settings({ ...bakeSource(), lighting });
+        edit({ lighting });
+      } catch (err) {
+        updateLighting();
+        toast(err.message);
+      }
+    };
+  }
+
+  // Let the status paint before the local canvas pass. Do not mix two
+  // project revisions if a map was opened while the job was queued.
+  async function writeBrowserFolder(root, files) {
+    for await (const name of root.keys()) {
+      if (name !== '.DS_Store') throw Error('请新建或选择空文件夹，已有文件不会被覆盖');
+    }
+    for (const [path, data] of files) {
+      const parts = path.split('/');
+      const dir = parts.length === 1 ? root : await root.getDirectoryHandle(parts[0], { create: true });
+      const file = await dir.getFileHandle(parts.at(-1), { create: true });
+      const stream = await file.createWritable();
+      try {
+        await stream.write(data);
+        await stream.close();
+      } catch (error) {
+        await stream.abort().catch(() => {});
+        throw error;
+      }
+    }
+  }
+  let baking = false;
+  async function bakeOutput(kind) {
+    if (baking) return;
+    const target = project;
+    baking = true;
+    $('previewLight').disabled = true;
+    toast('正在烘焙环境光遮蔽和静态投影…');
+    try {
+      let directory;
+      if (kind === 'folder' && !window.desktop) {
+        if (!window.showDirectoryPicker)
+          return toast('当前浏览器不支持写入文件夹，请使用桌面版或导出 ZIP');
+        directory = await window.showDirectoryPicker({ mode: 'readwrite' });
+      }
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (target !== project) return toast('地图已更改，请重新导出');
+      const progress = (n, total) => toast('正在无损压缩地图图片 · ' + n + ' / ' + total, true);
+      if (kind === 'folder') {
+        const files = await GamePackage.entries(World.serialize(target), images, progress);
+        if (target !== project) return toast('地图已更改，请重新导出');
+        if (window.desktop) {
+          if (!(await window.desktop.saveFolder([...files]))) return toast('已取消导出');
+        } else await writeBrowserFolder(directory, files);
+        return toast('已导出地图文件夹，包含 AO 和静态投影');
+      }
+      if (kind === 'package') {
+        const blob = await GamePackage.build(World.serialize(target), images, progress);
+        if (target !== project) return toast('地图已更改，请重新导出');
+        download(blob, '.zip');
+        return toast('已生成游戏资源包，包含 AO 和静态投影');
+      }
+      const masks = LightingBake.bake(bakeSource(), images);
+      if (kind === 'preview') {
+        for (const key of ['ao', 'shadow']) {
+          const src = masks[key], dest = $(key + 'Preview');
+          const factor = Math.min(1, 480 / Math.max(src.width, src.height));
+          dest.width = Math.max(1, Math.round(src.width * factor));
+          dest.height = Math.max(1, Math.round(src.height * factor));
+          dest.getContext('2d').drawImage(src, 0, 0, dest.width, dest.height);
+        }
+        $('lightMasks').hidden = false;
+        toast('光照预览已更新');
+      } else {
+        const blob = await new Promise(resolve => masks[kind].toBlob(resolve));
+        if (target !== project) return toast('地图已更改，请重新导出');
+        if (!blob) throw Error('无法生成 PNG 图片');
+        download(blob, '-' + kind + '.png');
+        toast('光照贴图已生成');
+      }
+    } catch (error) {
+      toast(error.name === 'AbortError' ? '已取消导出' : '导出失败 · ' + error.message);
+    } finally {
+      $('previewLight').disabled = false;
+      baking = false;
+    }
+  }
+  $('previewLight').onclick = () => bakeOutput('preview');
+
   function menu(open) {
     if (!open && $('downloads').hidden) return;
     $('downloads').hidden = !open;
     $('export').setAttribute('aria-expanded', String(open));
     const s = project.size;
-    const sizes = [
-      ['engine2d'],
-      [width() * s, height() * s],
-      [totalItems() + ' 个'],
-      [s * 4, s * 4],
-      [width(), height()],
-      [width() + 1, height() + 1],
-    ];
-    all('#downloads small').forEach((el, i) => (el.textContent = sizes[i].join(' × ')));
+    const light = lightSettings();
+    const sizes = {
+      folder: ['无损压缩'], package: ['无损压缩'],
+      map: [width() * s, height() * s],
+      ao: [light.width, light.height], shadow: [light.width, light.height],
+      objects: [totalItems() + ' 个'], atlas: [tilePixels() * 4, tilePixels() * 4],
+      csv: [width(), height()], data: [width() + 1, height() + 1],
+    };
+    for (const btn of all('#downloads [data-output]'))
+      btn.querySelector('small').textContent = sizes[btn.dataset.output].join(' × ');
   }
   $('export').onclick = () => menu($('downloads').hidden);
   document.addEventListener('click', (e) => {
@@ -1278,13 +1488,8 @@
   for (const b of all('[data-output]'))
     b.onclick = () => {
       const kind = b.dataset.output;
-      if (kind === 'package') {
-        try {
-          download(GamePackage.build(World.serialize(project)), '.zip');
-          toast('已生成游戏资源包，可用 engine2d 直接加载 ZIP');
-        } catch (error) {
-          toast('资源包导出失败 · ' + error.message);
-        }
+      if (['folder', 'package', 'ao', 'shadow'].includes(kind)) {
+        bakeOutput(kind);
       } else if (kind === 'objects') {
         download(
           new Blob([JSON.stringify(World.serialize(project, true))], { type: 'application/json' }),
@@ -1316,6 +1521,7 @@
     $('projectName').value = kind === 'create' ? '未命名地图' : project.name;
     $('width').value = width();
     $('height').value = height();
+    $('logicalSize').value = project.size ?? '';
     accept = fn;
     dialog.showModal();
     if (!$('fields').hidden) {
@@ -1357,6 +1563,7 @@
     clipboard = lastTiles = lastScene = null;
     masks = [];
     if (empty) {
+      $('importSize').value = p.size ?? '';
       for (const canvas of [view, scene, ground, ...all('aside canvas')]) canvas.width = 1;
     }
     undo.length = redo.length = 0;
@@ -1375,7 +1582,13 @@
   }
   $('create').onclick = () =>
     modal('create', '新建地图', '创建', warning(), (name) => {
-      load(Grid.empty(name, +$('width').value, +$('height').value), true);
+      const w = +$('width').value, h = +$('height').value;
+      const next = Grid.empty(name, w, h);
+      if ($('logicalSize').value) {
+        next.size = +$('logicalSize').value;
+        Grid.dimensions(w, h, next.size);
+      }
+      load(next, true);
     });
   $('rename').onclick = () =>
     modal('rename', '重命名工程', '确定', '', (name) => {
@@ -1397,8 +1610,8 @@
       type: 'image/png',
     });
   }
-  async function png(blob, checkSize) {
-    if (blob.size > 5 * 1024 * 1024) throw Error('单张图片上限为 5 MiB');
+  async function png(blob, checkSize, limit = 5) {
+    if (blob.size > limit * 1024 * 1024) throw Error('单张图片上限为 ' + limit + ' MiB');
     const head = new DataView(await blob.slice(0, 24).arrayBuffer());
     if (head.byteLength < 24 || head.getUint32(0) !== 0x89504e47 || head.getUint32(4) !== 0x0d0a1a0a)
       throw Error('请选择 PNG 图片');
@@ -1415,15 +1628,12 @@
       URL.revokeObjectURL(img.src);
     }
   }
-  async function decode(blob, expected, w, h) {
-    const image = await png(blob, (side, other) => {
-      if (side !== other || side % 4) throw Error('请使用 4 × 4 等大正方形瓦片图集，并检查尺寸');
-      if (expected && side !== expected * 4)
-        throw Error('本工程需要 ' + expected * 4 + ' × ' + expected * 4 + ' px 的图集');
-      Grid.dimensions(w, h, side / 4);
-    });
-    const size = image.naturalWidth / 4;
-    return { tiles: Art.split(image, size), size };
+  async function decode(blob, expected, budget = World.limits.atlasPixels) {
+    const image = await png(blob, (w, h) => {
+      Grid.tilePixels(w, h, expected);
+      if (w * h > budget) throw Error('地形图集像素总数超过上限');
+    }, 20);
+    return Art.split(image, image.naturalWidth / 4);
   }
   async function sprite(blob, budget) {
     const img = await png(blob, (w, h) => {
@@ -1447,7 +1657,7 @@
   }
   async function deserialize(p) {
     World.validate(p);
-    const unpack = async (a) => (await decode(fromUrl(a), p.size, p.width, p.height)).tiles;
+    const unpack = (a, pixels = p.size) => decode(fromUrl(a), pixels);
     if (p.version === 1) {
       const assets = Art.library();
       const items = p.decor ? Art.populate(p.data, p.size, assets) : [];
@@ -1460,7 +1670,8 @@
       brushes.push({
         name: b.name,
         data: b.data,
-        tiles: await unpack(b.atlas),
+        tiles: await unpack(b.atlas, b.tilePixels),
+        filter: b.filter ?? 'nearest',
         visible: b.visible,
         diameter: b.diameter,
       });
@@ -1470,7 +1681,7 @@
       budget -= image.width * image.height;
       assets.push({ id: a.id, name: a.name, image, settings: a.settings });
     }
-    return attach(p.name, p.size, brushes, assets, p.layers, p.decor);
+    return { ...attach(p.name, p.size, brushes, assets, p.layers, p.decor), elevation: p.elevation, lighting: p.lighting };
   }
   async function openFiles(files, kind) {
     const [file] = files;
@@ -1511,14 +1722,18 @@
         return;
       }
       const add = kind === 'atlasFile';
-      const fixed = add || project.brushes?.length > 1 || project.layers?.some((l) => l.items.length);
-      const { tiles, size } = await decode(file, fixed ? project.size : null, width(), height());
+      const used = (project.brushes ?? []).reduce((n, b, i) =>
+        !add && i === index ? n : n + 16 * b.tiles[0].width ** 2, 0);
+      const tiles = await decode(file, undefined, World.limits.atlasPixels - used);
       if (stale()) return;
+      const requested = project.brushes ? project.size : ($('importSize').value ? +$('importSize').value : undefined);
+      const size = Grid.logicalSize(width(), height(), tiles[0].width, requested);
       const brush = World.terrain(
         nameFromFile(file, '新地形'),
         tiles,
         Grid.matrix(width() + 1, height() + 1),
       );
+      if (tiles[0].width > size) brush.filter = 'linear';
       if (!current().tiles && !project.brushes) {
         load(attach(project.name, size, [brush]), false);
         toast('已导入图集，可以开始绘制');
@@ -1530,8 +1745,8 @@
         $('brushList').scrollTop = 0;
         toast('已添加地形笔刷');
       } else {
-        edit({ ...withBrush({ tiles }), size });
-        camera.fit = true;
+        camera.fit = isTile() || camera.fit;
+        editBrush({ tiles });
         toast('已替换当前笔刷图集，可撤销');
       }
     } catch (e) {
@@ -1555,7 +1770,7 @@
     openFiles(files, /\.json$/i.test(files[0].name) ? 'jsonFile' : isDecor() ? 'spriteFile' : 'pngFile');
   });
   window.addEventListener('keydown', (e) => {
-    if (dialog.open || stroke || e.altKey) return;
+    if (dialog.open || stroke || e.altKey || e.target.matches('select')) return;
     if (e.target.matches('input[type=number],input[type=range]') && !e.ctrlKey && !e.metaKey) {
       if (e.key === 'Enter') e.target.blur();
       if (e.target.type === 'number' || e.key.startsWith('Arrow')) return;

@@ -14,7 +14,7 @@ const source = {
 };
 const outputPath = path
   .optional()
-  .describe('新文件路径，建议绝对路径。不会覆盖已有文件。省略时返回最多 1 MiB 的文件内容');
+  .describe('输出路径，建议绝对路径。folder 格式需指定新目录或空目录。不会覆盖已有文件。省略时返回最多 1 MiB 的文件内容');
 const xy = { x: index, y: index };
 const terrain = { ...xy, brush: index.optional(), value: z.union([z.literal(0), z.literal(1)]) };
 const range = { ...terrain, x2: index, y2: index };
@@ -30,23 +30,42 @@ const layer = index.optional();
 const scale = z.number().min(0.05).max(16).optional();
 const flip = z.boolean().optional();
 const pixel = z.number().nonnegative();
+const filter = z.enum(['nearest', 'linear']).optional();
+const plane = z.enum(['ground', 'depth', 'foreground']).optional();
+const unit = z.number().min(0).max(1);
+const depth = {
+  foot: unit.optional(), fade: unit.optional(),
+  occlusion: z.array(unit).length(4).optional(),
+};
+const lighting = {
+  angle: z.number().min(0).max(360).optional().describe('阴影方向，向右为 0°，顺时针'),
+  length: z.number().min(0).max(4).optional(),
+  aoStrength: unit.optional(),
+  shadowStrength: unit.optional(),
+  width: z.int().min(1).max(4096).optional(),
+  height: z.int().min(1).max(4096).optional(),
+  inset: z.number().nonnegative().optional().describe('四边裁去的逻辑像素'),
+};
 const ops = {
+  lighting,
+  elevation: { ...xy, x2: index.optional(), y2: index.optional(), value: z.int().min(-128).max(128) },
   rename: { name },
   point: terrain,
   line: range,
   rectangle: range,
   fill: terrain,
   tile: { ...xy, brush: index.optional(), id: z.int().min(0).max(15) },
-  addBrush: { name, path },
-  replaceAtlas: { brush: index, path },
-  brush: { ...common, diameter: z.int().min(1).max(31).optional() },
+  addBrush: { name, path, filter },
+  replaceAtlas: { brush: index, path, filter },
+  brush: { ...common, filter, diameter: z.int().min(1).max(31).optional() },
   decor: { visible },
-  addLayer: { name },
-  layer: { ...common, locked: z.boolean().optional() },
+  addLayer: { name, plane },
+  layer: { ...common, plane, locked: z.boolean().optional() },
   addAsset: { id: name, name, path },
   removeAsset: { id: name },
-  place: { layer, assetId: name, x: pixel, y: pixel, scale, flip },
+  place: { layer, assetId: name, x: pixel, y: pixel, scale, flip, ...depth },
   updateItem: {
+    ...depth,
     layer,
     index,
     assetId: name.optional(),
@@ -67,7 +86,7 @@ const operations = z
   .describe('按顺序执行，索引从 0 起。用 list_operations 查看操作和坐标规则');
 const text = (value) => ({ type: 'text', text: JSON.stringify(value) });
 const rules =
-  '笔刷和装饰层自底向上，索引从 0 起。point、line、rectangle、fill 使用含边界的角点坐标和值 0/1，矩形含两端。tile 用格子坐标和 0–15 编号。brush、layer 用 index 选择，用 to 排序或 remove 删除。装饰坐标是原图像素中心。brush、layer 省略时默认 0。';
+  '笔刷和装饰层自底向上，索引从 0 起。point、line、rectangle、fill 使用含边界的角点坐标和值 0/1，矩形含两端。tile 用格子坐标和 0–15 编号。brush、layer 用 index 选择，用 to 排序或 remove 删除。size 为逻辑格边长，贴图边长按各图集识别，filter 为 nearest 或 linear。装饰坐标是逻辑像素中心。plane 为 ground/depth/foreground。foot 为从顶部算起的脚点比例，occlusion 为左上右下比例，fade 为遮挡时不透明度。elevation 设角点高度，可含矩形终点。lighting 的 angle 是投影方向，向右为 0 度，顺时针。length 是影长倍率，aoStrength 和 shadowStrength 范围 0 到 1。brush、layer 省略时默认 0。';
 
 export function createMcpServer() {
   const server = new McpServer(
@@ -149,10 +168,13 @@ export function createMcpServer() {
   tool(
     'create_project',
     '创建地图',
-    '从本地 4 × 4 PNG 图集创建地图，可追加绘制操作。返回工程或另存新 JSON。',
+    '从本地 4 × 4 PNG 图集创建地图，可配置光照烘焙并追加绘制操作。返回工程或另存新 JSON。',
     {
       name,
       atlasPath: path,
+      lighting: z.strictObject(lighting).optional(),
+      size: z.int().min(8).max(128).optional().describe('逻辑格边长，独立于 PNG 分辨率'),
+      filter,
       width: z.int().min(1).max(128),
       height: z.int().min(1).max(128),
       brushName: name.default('地形 1'),
@@ -188,7 +210,7 @@ export function createMcpServer() {
   tool(
     'export_map',
     '导出地图',
-    'package 是 engine2d 游戏 ZIP，project 是工程 JSON，map 是合成 PNG，decor 是装饰 JSON。atlas、tiles、data 分别为指定笔刷的图集 PNG、瓦片 CSV 和角点 CSV。',
+    'folder 将地图直接保存到 outputPath 指定的新目录或空目录。package 生成游戏 ZIP。两者自动烘焙 AO 和静态投影，并逐图选用体积较小的无损 PNG 或 WebP。ao 和 shadow 分别导出单张遮罩 PNG，project 是工程 JSON，map 是合成 PNG，decor 是装饰 JSON。atlas、tiles、data 分别为指定笔刷的图集 PNG、瓦片 CSV 和角点 CSV。',
     {
       ...source,
       format: z.enum(Object.keys(formats)),

@@ -6,22 +6,25 @@ import { loadImage } from '@napi-rs/canvas';
 import Grid from '../src/grid.js';
 import Art from '../src/art.js';
 import World from '../src/world.js';
+import LightingBake from '../src/lighting.js';
 import GamePackage from '../src/game-package.js';
+import writeFolder from '../src/folder.cjs';
 
 export const examples = { desert: '赤砂峡谷', islands: '松风群岛' };
 const prefix = 'data:image/png;base64,';
 const maxProject = 96 * 1024 * 1024;
 const maxPng = 5 * 1024 * 1024;
+const maxAtlas = 20 * 1024 * 1024;
 const jsonBytes = (value) => Buffer.from(JSON.stringify(value));
 const encode = (bytes) => prefix + bytes.toString('base64');
-function decode(url) {
+function decode(url, limit = maxPng) {
   const data = url.slice(prefix.length);
   if (
-    data.length > Math.ceil(maxPng / 3) * 4 ||
+    data.length > Math.ceil(limit / 3) * 4 ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(data) ||
     data.length % 4 === 1
   )
-    throw Error('图片 Base64 无效或超过 5 MiB');
+    throw Error('图片 Base64 无效或文件过大');
   return Buffer.from(data, 'base64');
 }
 
@@ -39,18 +42,17 @@ async function read(path, extension, max) {
 
 async function png(bytes, atlas, size) {
   if (
-    bytes.length > maxPng ||
+    bytes.length > (atlas ? maxAtlas : maxPng) ||
     bytes.length < 24 ||
     bytes.readUInt32BE() !== 0x89504e47 ||
     bytes.readUInt32BE(4) !== 0x0d0a1a0a ||
     bytes.readUInt32BE(12) !== 0x49484452
   )
-    throw Error('需要 5 MiB 以内的 PNG');
+    throw Error('PNG 文件无效或过大');
   const w = bytes.readUInt32BE(16),
     h = bytes.readUInt32BE(20);
-  if (w < 1 || h < 1 || w > 512 || h > 512) throw Error('PNG 每边应为 1–512 像素');
-  if (atlas && (w !== h || w % 4 || w < 32 || (size && w !== size * 4)))
-    throw Error('图集需要 4 × 4 排列，瓦片尺寸须与工程一致');
+  if (atlas) Grid.tilePixels(w, h, size);
+  else if (w < 1 || h < 1 || w > 512 || h > 512) throw Error('装饰 PNG 每边应为 1–512 像素');
   const image = await loadImage(bytes);
   if (image.width !== w || image.height !== h) throw Error('PNG 解码失败');
   return image;
@@ -65,10 +67,10 @@ function builtins(assets) {
   }));
 }
 
-export async function create({ name, width, height, atlasPath, brushName, includeBuiltins }) {
-  const bytes = await read(atlasPath, '.png', maxPng);
-  const size = (await png(bytes, true)).width / 4;
-  Grid.dimensions(width, height, size);
+export async function create({ name, width, height, atlasPath, brushName, includeBuiltins, size: logical, filter = 'nearest', lighting }) {
+  const bytes = await read(atlasPath, '.png', maxAtlas);
+  const tilePixels = (await png(bytes, true)).width / 4;
+  const size = Grid.logicalSize(width, height, tilePixels, logical);
   return {
     format: 'DualGridTiles',
     version: 2,
@@ -76,10 +78,13 @@ export async function create({ name, width, height, atlasPath, brushName, includ
     width,
     height,
     size,
+    lighting,
     decor: true,
     brushes: [
       {
         name: brushName,
+        tilePixels,
+        filter,
         diameter: 1,
         visible: true,
         data: Grid.matrix(width + 1, height + 1),
@@ -127,7 +132,7 @@ export async function validate(p) {
   if (jsonBytes(p).length > maxProject) throw Error('工程超过 96 MiB');
   const atlases = [],
     images = new Map();
-  for (const b of p.brushes) atlases.push(await png(decode(b.atlas), true, p.size));
+  for (const b of p.brushes) atlases.push(await png(decode(b.atlas, maxAtlas), true, b.tilePixels ?? p.size));
   let budget = World.limits.assetPixels;
   for (const a of p.assets) {
     const image = await png(decode(a.png), false);
@@ -151,9 +156,13 @@ export function info(p, { grid, layer, offset = 0, limit = 100 } = {}) {
     height,
     size,
     decor,
-    brushes: p.brushes.map(({ name, visible, diameter }, index) => ({ index, name, visible, diameter })),
+    lighting: LightingBake.settings(p),
+    brushes: p.brushes.map(({ name, visible, diameter, tilePixels, filter }, index) => ({
+      index, name, visible, diameter, tilePixels: tilePixels ?? size, filter: filter ?? 'nearest',
+    })),
     assets: p.assets.map(({ id, name }) => ({ id, name })),
-    layers: p.layers.map(({ name, visible, locked, items }, index) => ({
+    layers: p.layers.map(({ name, visible, locked, items, plane }, index) => ({
+      plane,
       index,
       name,
       visible,
@@ -162,6 +171,7 @@ export function info(p, { grid, layer, offset = 0, limit = 100 } = {}) {
     })),
   };
   if (grid !== undefined) {
+    if (p.elevation) result.elevation = p.elevation;
     result.data = at(p.brushes, grid).data;
     result.tiles = Grid.indices(result.data);
   }
@@ -183,7 +193,16 @@ export async function edit(p, operations) {
   };
   for (const op of operations) {
     const { type, x, y, x2, y2, value } = op;
-    if (['point', 'line', 'rectangle', 'fill', 'tile'].includes(type)) {
+    if (type === 'lighting') {
+      const { type: _, ...changes } = op;
+      p.lighting = { ...p.lighting, ...changes };
+      LightingBake.settings(p);
+    } else if (type === 'elevation') {
+      point(x, y);
+      point(x2 ?? x, y2 ?? y);
+      p.elevation ??= Grid.matrix(p.width + 1, p.height + 1);
+      Grid.box(p.elevation, x, y, x2 ?? x, y2 ?? y, value);
+    } else if (['point', 'line', 'rectangle', 'fill', 'tile'].includes(type)) {
       const data = at(p.brushes, op.brush ?? 0).data;
       point(x, y);
       if (type === 'tile') {
@@ -203,17 +222,22 @@ export async function edit(p, operations) {
     else if (type === 'decor') p.decor = op.visible;
     else if (type === 'addBrush' || type === 'replaceAtlas') {
       if (type === 'addBrush' && p.brushes.length >= World.limits.brushes) throw Error('笔刷过多');
-      const bytes = await read(op.path, '.png', maxPng);
-      await png(bytes, true, p.size);
+      const bytes = await read(op.path, '.png', maxAtlas);
+      const tilePixels = (await png(bytes, true)).width / 4;
       if (type === 'addBrush')
         p.brushes.push({
           name: op.name,
+          tilePixels,
+          filter: op.filter ?? 'nearest',
           visible: true,
           diameter: 1,
           atlas: encode(bytes),
           data: Grid.matrix(p.width + 1, p.height + 1),
         });
-      else at(p.brushes, op.brush).atlas = encode(bytes);
+      else {
+        const b = at(p.brushes, op.brush);
+        Object.assign(b, { atlas: encode(bytes), tilePixels, filter: op.filter ?? b.filter ?? 'nearest' });
+      }
       checkImages();
     } else if (type === 'addAsset') {
       if (p.assets.length >= World.limits.assets || p.assets.some((a) => a.id === op.id))
@@ -229,7 +253,9 @@ export async function edit(p, operations) {
       p.assets.splice(index, 1);
     } else if (type === 'addLayer') {
       if (p.layers.length >= World.limits.layers) throw Error('装饰层过多');
-      p.layers.push(World.layer(op.name));
+      const next = World.layer(op.name);
+      if (op.plane) next.plane = op.plane;
+      p.layers.push(next);
     } else if (type === 'brush' || type === 'layer') {
       const list = type === 'brush' ? p.brushes : p.layers;
       const entry = at(list, op.index);
@@ -237,7 +263,8 @@ export async function edit(p, operations) {
         if (list.length === 1 || entry.locked) throw Error('无法移除最后一层或锁定层');
         list.splice(op.index, 1);
       } else {
-        for (const key of ['name', 'visible', 'locked', 'diameter'])
+        if (entry.locked && op.plane !== undefined) throw Error('请先解锁装饰层');
+        for (const key of ['name', 'visible', 'locked', 'diameter', 'plane', 'filter'])
           if (op[key] !== undefined) entry[key] = op[key];
         if (op.to !== undefined) {
           at(list, op.to);
@@ -249,11 +276,13 @@ export async function edit(p, operations) {
       const layer = at(p.layers, op.layer ?? 0);
       if (layer.locked) throw Error('请先解锁装饰层');
       if (type === 'place') {
-        layer.items.push({ assetId: op.assetId, x, y, scale: op.scale ?? 1, flip: op.flip ?? false });
+        const item = { assetId: op.assetId, x, y, scale: op.scale ?? 1, flip: op.flip ?? false };
+        for (const key of ['foot', 'fade', 'occlusion']) if (op[key] !== undefined) item[key] = op[key];
+        layer.items.push(item);
       } else if (type === 'updateItem' || type === 'removeItem') {
         const item = at(layer.items, op.index);
         if (type === 'removeItem') layer.items.splice(op.index, 1);
-        else for (const k of ['x', 'y', 'scale', 'flip', 'assetId']) if (op[k] !== undefined) item[k] = op[k];
+        else for (const k of ['x', 'y', 'scale', 'flip', 'assetId', 'foot', 'fade', 'occlusion']) if (op[k] !== undefined) item[k] = op[k];
       } else throw Error('未知操作 ' + type);
     }
   }
@@ -267,16 +296,19 @@ export function render(p, { atlases, images }, maxSide = 4096) {
   let base = true;
   p.brushes.forEach((b, i) => {
     if (!b.visible) return;
+    const pixels = atlases[i].width / 4;
+    const tiles = Art.split(atlases[i], pixels);
+    g.imageSmoothingEnabled = b.filter === 'linear';
     for (let y = 0; y < p.height; y++)
       for (let x = 0; x < p.width; x++) {
         const id = Grid.mask(b.data, x, y);
-        if (base || id) g.drawImage(atlases[i], (id % 4) * s, (id >> 2) * s, s, s, x * s, y * s, s, s);
+        if (base || id) g.drawImage(tiles[id], x * s, y * s, s, s);
       }
     base = false;
   });
+  g.imageSmoothingEnabled = false;
   if (p.decor)
-    for (const layer of p.layers)
-      if (layer.visible) for (const item of layer.items) World.drawItem(g, item, images.get(item.assetId));
+    for (const { item } of World.ordered(p.layers, images)) World.drawItem(g, item, images.get(item.assetId));
   const ratio = maxSide / Math.max(canvas.width, canvas.height);
   if (ratio >= 1) return canvas.toBuffer('image/png');
   const out = Art.buf(
@@ -289,7 +321,10 @@ export function render(p, { atlases, images }, maxSide = 4096) {
 
 export const formats = {
   project: '.json',
+  folder: 'directory',
   package: '.zip',
+  ao: '.png',
+  shadow: '.png',
   map: '.png',
   atlas: '.png',
   decor: '.json',
@@ -298,13 +333,23 @@ export const formats = {
 };
 export async function output(p, images, { format = 'project', brush = 0, outputPath }) {
   let bytes;
+  if (format === 'folder') {
+    if (!outputPath) throw Error('导出地图文件夹需要指定 outputPath');
+    return writeFolder(outputPath, await GamePackage.entries(p, images.images));
+  }
   if (format === 'project') bytes = jsonBytes(p);
-  else if (format === 'package') bytes = Buffer.from(await GamePackage.build(p).arrayBuffer());
+  else if (format === 'package') {
+    const blob = await GamePackage.build(p, images.images);
+    bytes = Buffer.from(await blob.arrayBuffer());
+  }
+  else if (format === 'ao' || format === 'shadow')
+    bytes = LightingBake.bake(p, images.images)[format].toBuffer('image/png');
   else if (format === 'map') bytes = render(p, images);
   else if (format === 'decor') {
     const { name, size, width, height, decor, assets, layers } = p;
     bytes = jsonBytes({
       format: 'DualGridDecorations',
+      elevation: p.elevation,
       version: 1,
       name,
       size,
@@ -316,7 +361,7 @@ export async function output(p, images, { format = 'project', brush = 0, outputP
     });
   } else {
     const b = at(p.brushes, brush);
-    if (format === 'atlas') bytes = decode(b.atlas);
+    if (format === 'atlas') bytes = decode(b.atlas, maxAtlas);
     else
       bytes = Buffer.from(
         (format === 'tiles' ? Grid.indices(b.data) : b.data).map((row) => row.join(',')).join('\n') + '\n',

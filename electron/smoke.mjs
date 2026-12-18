@@ -39,6 +39,13 @@ test('desktop link, unsaved changes, project files and game ZIP', { timeout: 600
     assert.equal(page.url(), 'dualgridtiles://app/');
     await send(islands);
     await title('松风群岛');
+    await page.click('#lighting summary');
+    await page.fill('#aoPower', '22');
+    await page.press('#aoPower', 'Tab');
+    await title('松风群岛 *');
+    await page.click('#previewLight');
+    await page.locator('#lightMasks').waitFor({ state: 'visible' });
+    assert.ok(await page.locator('#aoPreview').evaluate(c => c.width > 0 && c.height > 0));
     const zip = join(dir, 'game.zip');
     await app.evaluate(({ session }, path) => {
       session.defaultSession.once('will-download', (_, item) => {
@@ -51,11 +58,27 @@ test('desktop link, unsaved changes, project files and game ZIP', { timeout: 600
     await page.click('#export');
     await page.click('[data-output=package]');
     const done = await app.evaluate(async () => {
-      for (let i = 0; i < 100 && !globalThis.downloadState; i++) await new Promise((r) => setTimeout(r, 50));
+      for (let i = 0; i < 250 && !globalThis.downloadState; i++) await new Promise((r) => setTimeout(r, 50));
       return globalThis.downloadState;
     });
-    assert.equal(done, 'completed');
-    assert.deepEqual(await readFile(zip), await readFile('examples/islands.zip'));
+    assert.equal(done, 'completed', [await page.locator('#toast').textContent(), ...errors].join('\n'));
+    const packed = await readFile(zip);
+    assert.equal(packed.readUInt32LE(0), 0x04034b50);
+    for (const path of ['map.json', 'tilesets/001.', 'lighting/ao.', 'lighting/shadow.', '.webp'])
+      assert.ok(packed.includes(path));
+    assert.ok(packed.includes('"aoStrength":0.22'));
+    const folder = join(dir, 'map');
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+    }, folder);
+    await page.click('#export');
+    await page.click('[data-output=folder]');
+    await page.locator('#toast').filter({ hasText: '已导出地图文件夹' }).waitFor({ state: 'visible' });
+    const manifest = JSON.parse(await readFile(join(folder, 'map.json'), 'utf8'));
+    assert.equal(manifest.lighting.aoStrength, .22);
+    for (const path of [manifest.lighting.ao, manifest.lighting.shadow, manifest.brushes[0].atlas]) {
+      assert.ok(packed.includes(await readFile(join(folder, path))));
+    }
     await page.click('#rename');
     await page.fill('#projectName', '桌面版地图');
     await page.click('#confirm');
@@ -75,7 +98,9 @@ test('desktop link, unsaved changes, project files and game ZIP', { timeout: 600
     }, file);
     await page.click('#save');
     await title('桌面版地图');
-    assert.equal(JSON.parse(await readFile(file, 'utf8')).name, '桌面版地图');
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(saved.name, '桌面版地图');
+    assert.equal(saved.lighting.aoStrength, .22);
     await page.locator('#jsonFile').setInputFiles('examples/desert.json');
     await title('赤砂峡谷');
     if (process.env.DUALGRID_SCREENSHOT) await page.screenshot({ path: process.env.DUALGRID_SCREENSHOT });

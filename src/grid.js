@@ -65,8 +65,23 @@ const Grid = (() => {
 
   function dimensions(width, height, size) {
     checkMapSize(width, height);
-    if (!Number.isInteger(size) || size < 8 || size > 128) throw Error('瓦片边长应为 8 到 128 像素');
-    if (Math.max(width, height) * size > 4096) throw Error('地图每边最多 4096 像素，请缩小地图或瓦片');
+    if (!Number.isInteger(size) || size < 8 || size > 128) throw Error('逻辑格边长应为 8 到 128 像素');
+    if (Math.max(width, height) * size > 4096) throw Error('逻辑地图每边最多 4096，请缩小地图或逻辑格');
+  }
+
+  // Atlas texels are independent of the map coordinate system.
+  function tilePixels(width, height, expected) {
+    const side = width / 4;
+    if (width !== height || !Number.isInteger(side) || side < 8 || side > 512)
+      throw Error('请使用 4 × 4 PNG 图集，每块边长为 8–512 像素');
+    if (expected !== undefined && expected !== side) throw Error('图集与笔刷的贴图分辨率不符');
+    return side;
+  }
+
+  function logicalSize(width, height, pixels, requested) {
+    const size = requested ?? Math.min(pixels, 128, Math.floor(4096 / Math.max(width, height)));
+    dimensions(width, height, size);
+    return size;
   }
 
   function validate(p) {
@@ -88,7 +103,7 @@ const Grid = (() => {
       throw Error('工程名称、数据网格或 PNG 图集无效');
   }
 
-  return { clamp, matrix, empty, mask, setMask, indices, line, box, flood, dimensions, validate };
+  return { clamp, matrix, empty, mask, setMask, indices, line, box, flood, dimensions, tilePixels, logicalSize, validate };
 })();
 
 if (typeof module !== 'undefined') module.exports = Grid;

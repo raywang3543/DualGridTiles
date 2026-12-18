@@ -34,8 +34,11 @@
           <i data-icon="download"></i>导出<i data-icon="down"></i>
         </button>
         <div id="downloads" hidden>
+          <button data-output="folder"><i data-icon="download"></i>游戏资源文件夹<small></small></button>
           <button data-output="package"><i data-icon="package"></i>游戏资源包 ZIP<small></small></button>
           <button data-output="map"><i data-icon="image"></i>地图 PNG<small></small></button>
+          <button data-output="ao"><i data-icon="image"></i>环境光遮蔽 PNG<small></small></button>
+          <button data-output="shadow"><i data-icon="image"></i>静态投影 PNG<small></small></button>
           <button data-output="objects"><i data-icon="tree"></i>装饰数据 JSON<small></small></button>
           <button data-output="atlas"><i data-icon="grid"></i>当前图集 PNG<small></small></button>
           <button data-output="csv"><i data-icon="table"></i>当前瓦片编号 CSV<small></small></button>
@@ -97,8 +100,11 @@
               <i data-icon="grid"></i>
               <h1>导入瓦片图集</h1>
               <p>将 PNG 图集拖到这里，或从本机选择文件。</p>
+              <label class="depthRow">逻辑格边长
+                <input id="importSize" type="number" min="8" max="128" placeholder="自动" />
+              </label>
               <button id="firstImport" class="primary"><i data-icon="upload"></i>选择 PNG 图集</button>
-              <small>4 × 4 排列 · 每块 8–128 px · 无间距</small>
+              <small>4 × 4 排列 · 每块 8–512 px · 无间距</small>
             </div>
             <button id="recover" hidden><i data-icon="undo"></i>撤销删除笔刷</button>
             <button id="startOpen"><i data-icon="folder"></i>打开已有工程 JSON</button>
@@ -132,6 +138,12 @@
           </h2>
           <div id="brushList" class="stackList"></div>
           <div class="mapOnly">
+            <div class="depthRow">
+              <button data-tool="elevation" title="按角点绘制高度，右键归零">高度画笔</button>
+              <label>像素 <input type="number" id="elevation" min="-128" max="128" value="12"></label>
+            </div>
+          </div>
+          <div class="mapOnly">
             <div id="terrain">
               <button data-value="1">
                 <canvas width="20" height="20"></canvas><span>绘制</span><kbd>G</kbd>
@@ -141,6 +153,27 @@
               </button>
             </div>
           </div>
+        </section>
+        <section class="mapOnly">
+          <details id="lighting">
+            <summary>光照烘焙 · 导出游戏资源时生成</summary>
+            <label class="depthRow">环境光遮蔽 (%)<input id="aoPower" type="number" min="0" max="100"></label>
+            <label class="depthRow">静态投影 (%)<input id="shadowPower" type="number" min="0" max="100"></label>
+            <label class="depthRow" title="向右为 0°，向下为 90°">投影方向 (°)<input id="shadowAngle" type="number" min="0" max="360"></label>
+            <label class="depthRow">影长倍率<input id="shadowLength" type="number" min="0" max="4" step="0.01"></label>
+            <div class="depthRow">
+              <span>输出尺寸</span>
+              <input id="bakeWidth" aria-label="贴图宽度" type="number" min="1" max="4096"> ×
+              <input id="bakeHeight" aria-label="贴图高度" type="number" min="1" max="4096">
+            </div>
+            <label class="depthRow">四边裁去 (逻辑像素)<input id="bakeInset" type="number" min="0" step="0.5"></label>
+            <p>按地形高度和可见的动态排序、前景物件烘焙。平地上只有贴地装饰时，两张图均为空。向右为 0°，向下为 90°。</p>
+            <button id="previewLight">预览两张遮罩</button>
+            <div id="lightMasks" hidden>
+              <label><canvas id="aoPreview"></canvas>环境光遮蔽</label>
+              <label><canvas id="shadowPreview"></canvas>静态投影</label>
+            </div>
+          </details>
         </section>
         <section class="tileOnly">
           <h2>
@@ -169,6 +202,12 @@
             <i data-icon="grid"></i>瓦片图集
             <button id="import" title="替换当前笔刷的图集"><i data-icon="upload"></i>替换</button>
           </h2>
+          <label class="depthRow">纹理过滤
+            <select id="tileFilter">
+              <option value="nearest">最近邻 · 像素画</option>
+              <option value="linear">线性 · 手绘</option>
+            </select>
+          </label>
           <div id="tiles"></div>
           <p id="hint"></p>
         </section>
@@ -190,6 +229,26 @@
           <h2>
             <i data-icon="scan"></i><span id="objectTitle">放置设置</span><code id="objectCount"></code>
           </h2>
+          <div class="depthRow">
+            <label for="plane">当前图层</label>
+            <select id="plane"><option value="ground">地表</option><option value="depth">动态排序</option><option value="foreground">前景</option></select>
+          </div>
+          <div id="depthEdit" hidden>
+            <div class="depthRow">
+              <label>脚点 % <input id="foot" type="number" min="0" max="100"></label>
+              <label>遮挡时不透明度 % <input id="fade" type="number" min="0" max="100"></label>
+            </div>
+            <details><summary>遮挡范围 · 原图百分比</summary>
+              <div class="depthRow">
+                <label>左 <input id="maskLeft" type="number" min="0" max="99"></label>
+                <label>上 <input id="maskTop" type="number" min="0" max="99"></label>
+              </div>
+              <div class="depthRow">
+                <label>右 <input id="maskRight" type="number" min="1" max="100"></label>
+                <label>下 <input id="maskBottom" type="number" min="1" max="100"></label>
+              </div>
+            </details>
+          </div>
           <div id="coordsEdit">
             <label>X<input type="number" id="objectX" min="0" step="1" /></label>
             <label>Y<input type="number" id="objectY" min="0" step="1" /></label>
@@ -249,7 +308,8 @@
               <label>宽度（瓦片）<input id="width" type="number" min="1" max="128" required /></label>
               <label>高度（瓦片）<input id="height" type="number" min="1" max="128" required /></label>
             </div>
-            <p>新工程不带图集。创建后导入 PNG，瓦片边长将根据图片尺寸自动确定。</p>
+            <label>逻辑格边长（8–128）<input id="logicalSize" type="number" min="8" max="128" placeholder="自动" /></label>
+            <p>只影响地图坐标。留空时按首张图集和地图大小确定。每支笔刷可单独使用不同分辨率的贴图。</p>
           </div>
         </div>
         <div id="guide">
@@ -268,12 +328,12 @@
             1、2、4、8。
           </p>
           <p>
-            切到「瓦片绘制」修改同编号的所有瓦片。导入 PNG 时，按编号 0–15 逐行排成 4 × 4，每格为 8–128
-            像素的正方形，无间距。
+            切到「瓦片绘制」修改同编号的所有瓦片。导入 PNG 时，按编号 0–15 逐行排成 4 × 4，每格为 8–512
+            像素的正方形，无间距。切换笔刷可单独调整过滤方式。替换图集会自动识别贴图分辨率，逻辑格保持不变。
           </p>
           <p>
-            「导出 → 游戏资源包 ZIP」包含 map.json 和独立 PNG，可直接交给 engine2d 加载。继续编辑请另存工程
-            JSON。
+            导出游戏资源文件夹或 ZIP 时，自动烘焙环境光遮蔽和静态投影，并逐张选择体积较小的 PNG 或无损 WebP。
+            保存工程 JSON 可保留原始 PNG，供后续编辑。
           </p>
           <dl>
             <dt>B / E / F / R</dt>
@@ -301,7 +361,9 @@
     </dialog>
     <script src="src/grid.js"></script>
     <script src="src/art.js"></script>
+    <script src="src/lighting.js"></script>
     <script src="src/world.js"></script>
+    <script src="src/codecs.js"></script>
     <script src="src/game-package.js"></script>
     <script src="src/icons.js"></script>
     <script src="src/editor.js"></script>

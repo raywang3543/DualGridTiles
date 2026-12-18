@@ -200,6 +200,8 @@ nav button[aria-pressed='true']::after {
   width: 14px;
 }
 #downloads {
+  max-height: calc(100dvh - 76px);
+  overflow: auto;
   position: absolute;
   right: 0;
   top: calc(100% + 10px);
@@ -1015,6 +1017,8 @@ body:not(.empty) #start,
   margin: 0 0 24px;
   color: var(--sub);
 }
+.dropArea .depthRow { margin: -10px 0 18px; }
+#tileFilter { margin-bottom: 8px; }
 .dropArea small {
   margin-top: 16px;
   color: var(--muted);
@@ -1391,3 +1395,33 @@ nav button {
     max-width: 27vh;
   }
 }
+
+.depthRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--sub);
+}
+.depthRow input, .depthRow select, .depthRow button {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--base);
+  padding: 4px;
+  color: var(--text);
+}
+.depthRow input { width: 58px; }
+.depthRow button[aria-pressed=true] { color: #ffaf72; border-color: currentColor; }
+#depthEdit summary { cursor: pointer; font-size: 12px; color: var(--sub); }
+#depthEdit label { display: grid; gap: 3px; margin: 0 0 5px; font-size: 12px; }
+
+#lighting summary { cursor: pointer; color: var(--text); font-size: 13px; }
+#lighting p { font-size: 12px; color: var(--sub); line-height: 1.6; }
+#lighting input { width: 70px; }
+#previewLight { width: 100%; justify-content: center; }
+#lightMasks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+#lightMasks label { text-align: center; min-width: 0; font-size: 12px; color: var(--sub); }
+#lightMasks canvas { display: block; width: 100%; max-height: 190px; object-fit: contain;
+  background: #ece6d8; border-radius: 4px; margin-bottom: 5px; }

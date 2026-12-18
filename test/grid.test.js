@@ -136,3 +136,15 @@ test('reject mismatched rows, invalid bits and excessive image sizes before deco
   assert.throws(() => Grid.dimensions(128, 128, 33));
   assert.throws(() => Grid.dimensions(1.5, 2, 16));
 });
+
+test('logical size is independent of the texture, including large maps', () => {
+  for (const t of [12, 24, 48, 96, 192, 384, 512]) {
+    assert.equal(Grid.tilePixels(t * 4, t * 4), t);
+    assert.equal(Grid.logicalSize(48, 83, t, 48), 48);
+  }
+  assert.equal(Grid.logicalSize(48, 83, 192), 49);
+  assert.throws(() => Grid.tilePixels(768, 768, 48));
+  assert.throws(() => Grid.tilePixels(32, 64));
+  assert.throws(() => Grid.tilePixels(2049, 2049));
+  assert.throws(() => Grid.tilePixels(16, 16));
+});

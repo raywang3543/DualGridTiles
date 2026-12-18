@@ -1,7 +1,8 @@
 'use strict';
 
-// Offline ZIP32 writer. PNGs are already compressed, so store their bytes unchanged.
+// A folder and a ZIP share the same manifest, lossless images and lighting bake.
 const GamePackage = (() => {
+  const lightingBake = typeof module === 'undefined' ? LightingBake : require('./lighting.js');
   const encoder = new TextEncoder();
   const table = Uint32Array.from({ length: 256 }, (_, n) => {
     for (let i = 0; i < 8; i++) n = (n >>> 1) ^ (n & 1 ? 0xedb88320 : 0);
@@ -46,44 +47,102 @@ const GamePackage = (() => {
     return new Blob([...local, ...central, end], { type: 'application/zip' });
   }
 
-  function build(project) {
-    const files = new Map();
-    // Never use user-provided names as paths. Duplicate names and non-ASCII IDs are legal.
-    function image(folder, index, url) {
+  // Keep compression off the UI thread. Use the same bundled codecs on disk,
+  // over HTTP, in Electron and in MCP. Commit results in source order.
+  async function compress(jobs, progress) {
+    const node = typeof module !== 'undefined';
+    const url = node ? require.resolve('./codecs.js') : URL.createObjectURL(
+      new Blob(['(', dualGridCodecWorker.toString(), ')(self)'], { type: 'text/javascript' }),
+    );
+    const workers = [];
+    let next = 0, completed = 0;
+    function run() {
+      return new Promise((resolve, reject) => {
+        const worker = node ? new (require('node:worker_threads').Worker)(url) : new Worker(url);
+        workers.push(worker);
+        let job;
+        function send() {
+          if (next >= jobs.length) return resolve();
+          job = jobs[next++];
+          worker.postMessage(job.bytes, [job.bytes.buffer]);
+        }
+        function receive({ error, ext, bytes }) {
+          if (error) return reject(Error(job.stem + ' · ' + error));
+          job.ext = ext;
+          job.bytes = bytes;
+          completed++;
+          progress?.(completed, jobs.length);
+          send();
+        }
+        if (node) {
+          worker.on('message', receive);
+          worker.on('error', reject);
+          worker.on('exit', () => reject(Error('压缩线程意外退出')));
+        } else {
+          worker.onmessage = e => receive(e.data);
+          worker.onerror = e => reject(Error(e.message || '无法加载无损压缩器'));
+        }
+        send();
+      });
+    }
+    try {
+      progress?.(0, jobs.length);
+      // Keep peak memory bounded when baking large lighting masks.
+      const large = jobs.some(({ bytes }) => {
+        const header = new DataView(bytes.buffer);
+        return header.getUint32(16) * header.getUint32(20) > 8 * 1024 * 1024;
+      });
+      const limit = large ? 1 : 3;
+      await Promise.all(Array.from({ length: Math.min(limit, jobs.length) }, run));
+    } finally {
+      for (const worker of workers) worker.terminate();
+      if (!node) URL.revokeObjectURL(url);
+    }
+  }
+
+  async function entries(project, images, progress) {
+    const jobs = [];
+    function queue(target, field, stem, url) {
       const prefix = 'data:image/png;base64,';
       if (!url.startsWith(prefix)) throw Error('无法生成 PNG 图片');
-      const path = folder + '/' + String(index + 1).padStart(3, '0') + '.png';
       const raw = atob(url.slice(prefix.length));
       const bytes = new Uint8Array(raw.length);
       for (let i = 0; i < bytes.length; i++) bytes[i] = raw.charCodeAt(i);
-      files.set(path, bytes);
-      return path;
+      if (bytes.length < 33) throw Error('PNG 文件不完整');
+      jobs.push({ target, field, stem, bytes });
     }
     const { name, width, height, size, decor, brushes, assets, layers } = project;
+    const masks = lightingBake.bake(project, images);
     const manifest = {
       format: 'DualGridMap',
       version: 1,
-      name,
-      width,
-      height,
-      size,
-      decor,
-      brushes: brushes.map(({ name, visible, data, atlas }, i) => ({
-        name,
-        visible,
-        data,
-        atlas: image('tilesets', i, atlas),
-      })),
-      assets: assets.map(({ id, name, png }, i) => ({
-        id,
-        name,
-        png: image('decorations', i, png),
-      })),
-      layers: layers.map(({ name, visible, items }) => ({ name, visible, items })),
+      name, width, height, size, decor,
+      elevation: project.elevation,
+      brushes: brushes.map(({ name, visible, data, tilePixels, filter }) =>
+        ({ name, visible, data, tilePixels, filter })),
+      assets: assets.map(({ id, name }) => ({ id, name })),
+      layers: layers.map(({ name, visible, items, plane }) => ({ name, visible, items, plane })),
+      lighting: { ...masks.settings },
     };
+    // Keep the v1 decoration field name "png" as the image path. The file
+    // extension describes its encoding. Never use user-supplied IDs as paths.
+    const index = i => String(i + 1).padStart(3, '0');
+    brushes.forEach((b, i) => queue(manifest.brushes[i], 'atlas', 'tilesets/' + index(i), b.atlas));
+    assets.forEach((a, i) => queue(manifest.assets[i], 'png', 'decorations/' + index(i), a.png));
+    for (const key of ['ao', 'shadow'])
+      queue(manifest.lighting, key, 'lighting/' + key, masks[key].toDataURL('image/png'));
+
+    await compress(jobs, progress);
+    const files = new Map();
+    for (const { target, field, stem, bytes, ext } of jobs) {
+      const path = stem + '.' + ext;
+      target[field] = path;
+      files.set(path, bytes);
+    }
     files.set('map.json', encoder.encode(JSON.stringify(manifest)));
-    return zip(files);
+    return files;
   }
-  return { build };
+  const build = async (project, images, progress) => zip(await entries(project, images, progress));
+  return { entries, build };
 })();
 if (typeof module !== 'undefined') module.exports = GamePackage;
